@@ -231,7 +231,27 @@ At the best case, **output is about a third of the cost** (0.0088 of 0.0261), so
 
 **ROI framing.** If an assisted booking saves a traveler 10 minutes against a loaded cost of 40 per hour, the value per journey is about 6.67. At 0.03 to 0.12 per journey, model cost is **0.5% to 2% of the value created**. Under these assumptions the economics are dominated by **reliability** (a failed journey wastes the value and the tokens, and pass^k in TASK-6.8 measures exactly that), by **latency**, and by **capacity limits**, not by the token bill. The sensible production KPI is **cost per successful journey**: total spend divided by journeys that passed their outcome checks.
 
-**Eval overhead.** An evaluation case-run is roughly one journey. The standard profile of TASK-6.8 (50 cases, 4 attempts) is about 200 journeys, about 3,200 calls, which is more than a 1,000-request daily free allowance, so repeated-trial evals run **locally** (or on a batch tier if one were ever paid for). At the reference scale the same 200 journeys are 2% of one day's traffic.
+**Eval overhead.**
+An evaluation
+case-run is roughly
+one journey. The
+standard profile of
+TASK-6.8 (50 cases,
+4 attempts) is about
+200 journeys, about
+3,200 calls, which
+is more than a
+1,000-request daily
+free allowance, so
+repeated-trial evals
+run **locally** (or
+on a batch tier if
+one were ever paid
+for). At the
+reference scale the
+same 200 journeys
+are 2% of one day's
+traffic. This figure is an estimate; [`TASK-6.9`](subprojects\sp06_model_router_evals_and_observability\TASK-6.9_eval_observability_and_cost_governance.md) records the actual calls, tokens, cache hit ratio and notional cost of every eval run, separating the system under test from harness overhead, so measured values replace it.
 
 ## 8. Calibrating the Model from Telemetry
 
@@ -247,6 +267,9 @@ The assumptions in section 3.1 are replaced by measured values once the SP06 obs
 | Rate-limit errors (429)           | Router events                                                 | SP06 TASK-6.1                |
 | Local prefill and decode speed    | Time-to-first-token and tokens per second per call            | SP06 TASK-6.4                |
 | Success per journey               | The deterministic outcome checks and pass^k                   | SP06 TASK-6.5, TASK-6.8      |
+| Eval-run parameters               | The ledger, kept separate from production                     | SP06 TASK-6.9                |
+| Compaction overhead               | `sut_compaction` calls                                        | SP06 TASK-6.9                |
+| Harness overhead                  | Realized multiplier, judge and simulator calls                | SP06 TASK-6.9                |
 
 Recompute the tables at each epic boundary and whenever a model, prompt version or tool set changes. **Revisit triggers:** a change of model, a new tool with large results, a change of loops per turn, or a provider changing its limits.
 
@@ -266,7 +289,34 @@ Recompute the tables at each epic boundary and whenever a model, prompt version 
 
 ## 10. Where It Lands in the Plan
 
-This document is standalone architecture and ROI analysis; it needs no new task and no code. It informs and is calibrated by: SP04 (loops, prompt layout, TASK-4.8), SP06 TASK-6.1 (quota-aware router uses the supply model), TASK-6.2 (lean history), TASK-6.4 (the telemetry in section 8), TASK-6.8 (eval budget), and SP00 TASK-0.5 (telemetry within free tiers). An optional later task, if wanted, is a small calibration notebook that recomputes sections 3 to 7 from exported telemetry.
+This document is
+standalone
+architecture and ROI
+analysis; it needs
+no new task and no
+code. It informs and
+is calibrated by:
+SP04 (loops, prompt
+layout, TASK-4.8),
+SP06 TASK-6.1
+(quota-aware router
+uses the supply
+model), TASK-6.2
+(lean history),
+TASK-6.4 (the
+telemetry in section
+8), TASK-6.8 (eval
+budget), TASK-6.9
+(eval observability), and SP00
+TASK-0.5 (telemetry
+within free tiers).
+An optional later
+task, if wanted, is
+a small calibration
+notebook that
+recomputes sections
+3 to 7 from exported
+telemetry.
 
 ## 11. Assumptions and Limits
 
