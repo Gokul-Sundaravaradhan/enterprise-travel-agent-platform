@@ -41,7 +41,7 @@ The **gap between them is the flakiness**. It separates two very different probl
 - **Gating CI on stochastic results.** Model-in-the-loop runs are advisory (3.3). Gating stays deterministic.
 - LLM-as-judge graders. A hosted judge would cost money and add its own variance; graders here are deterministic code.
 - Actually fine-tuning a model (3.8 defines policy only).
-- Running local models inside GitHub Actions runners (CPU-only, too slow to be useful).
+- Running **large** local models inside GitHub Actions runners (CPU-only, 6-hour limit); the manual workflow in TASK-6.9 uses a free hosted profile or a tiny-model smoke profile instead.
 - Load or latency benchmarking (see the tokenomics document).
 
 ## 3. Architectural Notes
@@ -174,6 +174,10 @@ Each run writes a versioned results artifact containing: the case results and tr
 | AC10 | Results carry full provenance, and comparisons across mismatched provenance are refused.                                                                                                                                                         |
 | AC11 | The trajectory-harvesting rules in 3.8 are documented and enforced by a filter (synthetic only, graders pass, license check recorded, no secrets).                                                                                               |
 | AC12 | The README explains how to run a profile and how to read pass@k, pass^k and the gap.                                                                                                                                                             |
+| AC13 | every run records the [`TASK-6.9`](TASK-6.9_eval_observability_and_cost_governance.md) tags (`git_commit_sha`, `experiment_tag`, `trigger_source`) and the **realized multiplier**.                                                              |
+| AC14 | trials are written to the [`TASK-6.9`](TASK-6.9_eval_observability_and_cost_governance.md) ledger as they happen, so an interrupted run leaves usable data.                                                                                      |
+| AC15 | the k cap per tier (smoke 1, standard 2 to 4, deep up to 8) and the run budgets are enforced by the runner.                                                                                                                                      |
+| AC16 | the pre-run estimate is compared with actuals after each run.                                                                                                                                                                                    |
 
 ## 5. Verification Commands
 
