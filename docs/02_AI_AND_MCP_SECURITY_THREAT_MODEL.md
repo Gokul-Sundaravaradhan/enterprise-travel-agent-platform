@@ -116,6 +116,19 @@ Each control has an ID, an owner task, and (section 7) a test. "Owner" is the ep
 
 The design rationale and the staged plan for memory are in [`03_AGENT_MEMORY_ARCHITECTURE.md`](03_AGENT_MEMORY_ARCHITECTURE.md).
 
+### 5.2 Controls added for the security audit trail
+
+The design is in [`06_AGENT_AUDIT_TRAIL_AND_ACCOUNTABILITY.md`](06_AGENT_AUDIT_TRAIL_AND_ACCOUNTABILITY.md). C-19 remains the general requirement that every tool call and control decision is recorded; these controls make that record **security-grade**: attributable, complete, tamper-evident and verifiable. Operational logs and traces (sampled, 30 days, mutable) are never used as audit evidence.
+
+| ID   | Control                                                                                                                                                                                                                                                                                                                            | Owner                                  |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| C-28 | **Audit event schema and redaction at emit.** Strict typed events with allow-lists, keyed hashes for arguments and content, no free text (one flagged approver reason), and a sentinel test, so no secret or personal data can enter the audit                                                                                     | SP00 TASK-0.7                          |
+| C-29 | **On-behalf-of delegation and dual attribution.** Token exchange keeps the user as subject and names the agent in the actor claim, narrowed to a scope and bound to one audience; the claims (issuer, audience, `jti`, subject and actor chain, scopes, expiry, authentication assurance) are captured for every authorized action | SP03 TASK-3.2, TASK-3.7; SP04 TASK-4.3 |
+| C-30 | **Approval evidence and binding.** An approval is bound to the hash of the exact request, single-use and expiring, subject to separation of duties (the approver cannot be the requester), and every decision (requested, granted, denied, expired) is recorded                                                                    | SP04 TASK-4.5, TASK-4.6                |
+| C-31 | **Append-only, tamper-evident store.** Same-transaction writes for state-changing actions, least-privilege database roles, hash chains and Merkle seals, and signed checkpoints published outside the database, so any alteration, deletion or insertion is detectable                                                             | SP00 TASK-0.7; SP02 TASK-2.3, TASK-2.4 |
+| C-32 | **Audit retention, archival and access control.** A short hot window, a 12-month signed archive, a reader role with every read itself recorded, and pseudonymous subjects                                                                                                                                                          | SP00 TASK-0.7                          |
+| C-33 | **Audit verification and reconciliation.** A verification command, reconciliation of the agent-side and server-side record of each tool call, and comparison with platform request logs that the application cannot edit                                                                                                           | SP00 TASK-0.7; SP03 TASK-3.7           |
+
 ## 6. Mapping to the Standards
 
 ### 6.1 OWASP Top 10 for LLM Applications (2026)
@@ -185,6 +198,21 @@ The OWASP MCP Top 10 is in beta, so scenarios are named by attack, not by its ID
 | M-08     | **Unbounded memory growth:** abuse or a bug fills storage or inflates context cost                                                                                                                                | C-25 (limits), C-12    | LLM06        |
 
 Scenarios S-16 and M-01 to M-08 follow the same rule as the MCP catalog: each has a deterministic test with a mock LLM (a "flaky planner" fixture for S-16, adversarial fixtures and direct-SQL checks for the memory scenarios), named after the scenario ID.
+
+### 6.5 Audit trail scenarios
+
+| Scenario | Attack or failure                                                                                                               | Controls           | Standards    |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ------------ |
+| A-01     | **Tampering with or deleting audit records** (insider, database owner, or a bug), including inserting or reordering rows        | C-31, C-33         | ASI10        |
+| A-02     | **Repudiation:** a user, approver or agent denies having requested, approved or performed an action                             | C-29, C-30, C-31   | ASI03, ASI09 |
+| A-03     | **Approval substitution:** the request is changed after the approval was granted                                                | C-30               | ASI02, ASI09 |
+| A-04     | **Self-approval or collusion:** the requester approves their own action, or an approver without the required role does          | C-30               | ASI03        |
+| A-05     | **Log forgery or leakage:** secrets or personal data written into the audit, or attacker-chosen text injected into audit fields | C-28               | LLM02        |
+| A-06     | **Audit gap:** an action with no record (emitter bypassed, writer outage, storage full)                                         | C-31, C-33         | ASI10        |
+| A-07     | **Signing-key compromise or misuse**, including a writer able to read the signing key                                           | C-31 (key custody) | ASI03        |
+| A-08     | **Clock manipulation:** backdating, or reordering events to change the apparent sequence                                        | C-31               | ASI10        |
+
+Each scenario has a deterministic test (tamper drills, concurrency, role-privilege and sentinel tests; see [`TASK-0.7`](subprojects/sp00_platform_and_dx/TASK-0.7_agent_audit_trail_foundation.md)), named after the scenario ID.
 
 ## 7. Test Evidence Strategy (free and deterministic)
 
