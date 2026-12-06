@@ -10,6 +10,8 @@ Make the system cheap to run, hard to make lie, visible in production, protected
 
 > **Scope note (observability).** Logging, metrics, tracing and alerting for the **business APIs** are delivered earlier, as SP00 platform tasks ([`TASK-0.4`](../sp00_platform_and_dx/TASK-0.4_api_logging_foundation.md) and [`TASK-0.5`](../sp00_platform_and_dx/TASK-0.5_api_metrics_traces_and_free_alerting.md)), because the APIs need to be observable before bookings go live. SP06 builds the **AI-specific layer on top of that pipeline** and does not rebuild it: it reuses the structured-logging setup, the OpenTelemetry tracer and the free-alerting approach (including its strict $0 constraint and the cost pitfalls recorded there).
 
+> **Scope note (audit).** The tamper-evident security audit trail is a separate system (SP00 [`TASK-0.7`](../sp00_platform_and_dx/TASK-0.7_agent_audit_trail_foundation.md), designed in [`06_AGENT_AUDIT_TRAIL_AND_ACCOUNTABILITY.md`](../../06_AGENT_AUDIT_TRAIL_AND_ACCOUNTABILITY.md)). SP06 observability is performance telemetry and is never audit evidence: traces are sampled, kept 30 days and mutable. SP06 only records trace and span IDs as pointers and keeps eval runs (TASK-6.8, TASK-6.9) out of the audit store.
+
 > **Standing constraint: nothing may cost money.** Two items in this epic need explicit care. The **model router** is "cost-aware" in the sense of staying inside free quotas (local models, free-tier providers), not of optimizing a bill. The **golden-set gate** must not depend on paid LLM-as-judge calls: gating checks are deterministic and run against the mock provider; model-judged metrics (Ragas, DeepEval) run only with local models and are advisory (see TASK-6.5 and TASK-6.7).
 
 ## Planned Tasks
@@ -63,7 +65,9 @@ Make the system cheap to run, hard to make lie, visible in production, protected
 - The eval reports
   must contain
   cost_roles with
-  different run tags.
+  different run
+  tags.
+- Eval runs never write to the security audit store, and audit events can be joined to traces by ID without the audit depending on traces.
 - No paid service is used in CI or at runtime.
 
 ## Key Risks
