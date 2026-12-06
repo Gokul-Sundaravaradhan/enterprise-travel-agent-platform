@@ -250,6 +250,8 @@ Security is planned ahead of the epics that implement it, under one standing rul
 
 **Related planning documents.** Two further decision records sit alongside the threat model: [`03_AGENT_MEMORY_ARCHITECTURE.md`](03_AGENT_MEMORY_ARCHITECTURE.md) (what agent memory to build, what not to build, and how it is scoped and forgotten; SP04 TASK-4.7) and the **tool-call reliability** design, in which no tool call depends on the model being well-formed: the agent validates the plan and every call before any MCP call with a bounded repair loop (SP04 TASK-4.4), and each MCP server independently validates its input with typed models and returns a structured error taxonomy (SP03 TASK-3.9). Controls C-24 to C-27 and scenarios S-16 and M-01 to M-08 in the threat model trace to them. Further architecture documents cover [`prompt layout and prefix caching`](04_PROMPT_LAYOUT_AND_PREFIX_CACHING.md) and [`tokenomics and capacity forecasting`](05_TOKENOMICS_AND_CAPACITY_FORECAST.md); SP06 [`TASK-6.8`](subprojects\sp06_model_router_evals_and_observability\TASK-6.8_eval_reliability_pass_at_k.md) adds pass@k and pass^k eval reliability.
 
+**Accountability.** [`06_AGENT_AUDIT_TRAIL_AND_ACCOUNTABILITY.md`](06_AGENT_AUDIT_TRAIL_AND_ACCOUNTABILITY.md) specifies the tamper-evident security audit trail (SP00 TASK-0.7); controls C-28 to C-33 and scenarios A-01 to A-08 are in the threat model.
+
 ## 7. Risks & Open Questions
 
 | Risk                                                                                               | Mitigation                                                                                                                              |
