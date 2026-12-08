@@ -62,11 +62,7 @@ Make the system cheap to run, hard to make lie, visible in production, protected
 - Tool-call validity (first-pass plan validity and repair rate) is measured and visible, and the golden set includes malformed-output and invalid-argument cases.
 - Summarization keeps pinned structured facts unchanged, and the memory privacy tests (cross-user leakage, poisoning, forgetting) run in CI.
 - Repeated-trial eval reports (pass@k, pass^k and the flakiness gap) exist for the local-model track, with provenance and confidence intervals; the deterministic track passes a k=2 determinism check in CI; cache hit ratio and tokens per journey are measured.
-- The eval reports
-  must contain
-  cost_roles with
-  different run
-  tags.
+- Eval reports separate system-under-test cost from eval-harness cost by `cost_role` and carry the run tags (`git_commit_sha`, `experiment_tag`, `trigger_source`), so any run can be attributed and compared (TASK-6.9).
 - Eval runs never write to the security audit store, and audit events can be joined to traces by ID without the audit depending on traces.
 - No paid service is used in CI or at runtime.
 
