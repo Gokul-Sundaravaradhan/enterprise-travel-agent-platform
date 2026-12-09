@@ -139,6 +139,32 @@ When several tool calls run in parallel, their results are appended to T3 in a *
 
 For providers that count the response schema as part of the prompt, the schema is part of T0 and versioned. It is not regenerated per call.
 
+### 7.7 Dynamic skills (deferred pattern)
+
+**The idea:** load specialized instructions and toolsets only when a sub-task needs them, instead of putting everything in the prompt upfront. **Status: deferred.** At the current size it does not pay, and the plan already contains the coarse form of it.
+
+**Why it is deferred** (using the numbers in [`05_TOKENOMICS_AND_CAPACITY_FORECAST.md`](05_TOKENOMICS_AND_CAPACITY_FORECAST.md)): the static prefix T0 is about 2,000 tokens and is the **cheapest** part of every prompt because it is cached and shared; each sub-agent has about five tools or fewer. A model-requested skill load costs an extra model call (tool loops are the strongest demand lever, document 05 section 3.2) and then carries the skill text in every later prompt, so the saving is roughly break-even with caching and positive only without it. Per-sub-agent static prefixes (SP04 TASK-4.3) already give the coarse-grained version, with the choice made by code.
+
+| Option                                                   | Cache effect                                                   | Verdict                                                                                                                                                                   |
+| -------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Mutate T0 mid-thread (add or remove skill text or tools) | **Busts** everything after the edit; fragments shared prefixes | Rejected (an anti-pattern in section 6)                                                                                                                                   |
+| Append a skill through a tool result                     | Preserves the prefix                                           | Last resort: costs an extra call, cannot add tool definitions without touching T0, depends on the model choosing to load, and blurs the data-versus-instruction rule (R3) |
+| **Per-sub-agent static prefixes**                        | Stable, four cache families                                    | **Current plan**                                                                                                                                                          |
+| Bundles composed by code once per thread                 | Stable within the thread; a few prefix variants                | Acceptable if triggered, kept to a handful of bundles                                                                                                                     |
+
+**Revisit triggers** (any one, all measurable with existing signals: `prefix_tokens` per tier from section 9 and the TASK-6.8 ablation):
+
+1. T0 for any single agent role reaches **8,000 tokens** (four times today's assumption, about a quarter of a 32,000-token window).
+2. **20 or more tools** are exposed to one agent, where tool-selection accuracy, not cost, becomes the driver.
+3. Uncached T0 prefill exceeds **15% of journey compute** on the target hardware, measured after caching.
+4. A TASK-6.8 ablation shows that a **reduced-instruction or reduced-tool variant** improves first-pass tool-call validity or pass^k by a material margin (suggested: 5 points or more).
+
+**Preferred shape if triggered:** split by sub-agent first (already planned), then **bundles composed by code once per thread** (sticky, like routing), and model-requested loading only as a last resort.
+
+**Rules for any future loader:** never mutate T0 mid-thread; skills are **instruction-only**, with tools pre-declared per agent role; content is repo-owned, hash-pinned and canonically serialized, loaded only through a policy-gated path and **never from a remote server**; it appears in a fixed, demarcated block; each load is recorded as an audit event (document 06) and the skills are listed in the AI-BOM.
+
+**Option value kept now:** keep instructions and tool definitions modular, as individually versioned and hashed units. Principles P1 and P8 already imply this, so deferring costs nothing.
+
 ## 8. Provider Adapters (vendor-neutral hints)
 
 The assembler produces a **neutral description** of the prompt: ordered segments, each tagged with its tier and whether a cache boundary follows it. A small adapter per provider translates that into the vendor's mechanism and silently ignores what it cannot honor.
