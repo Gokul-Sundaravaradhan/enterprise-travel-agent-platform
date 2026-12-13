@@ -104,6 +104,7 @@ An SBOM contains package names and versions, not secrets. In a public repository
 
 ### 3.8 Relationship to other work
 
+- **Dependency slices (TASK-0.8):** SBOMs and vulnerability gates run per runtime slice (`api`, `agent`), not on the full lock, so a finding in a development-only tool cannot block a production deploy and runtime findings aren't diluted.
 - **Dependabot or Renovate** is the natural companion (the gate finds problems, the bot proposes fixes), but this repository's lockfile is compiled in a Linux container and checked for parity in CI, so a bot must either run the same compile step or open PRs against `requirements.in`. That integration is a separate task.
 - **AI-BOM (SP06):** the AI-BOM is a CycloneDX document describing models, prompts, tools (including every MCP server, modeled as a service) and datasets. It is validated with the same CycloneDX tooling and may be merged with the SBOM into one release inventory.
 - **Threat model:** this task implements the supply-chain controls for LLM04 (Supply Chain) and ASI04 (Agentic Supply Chain) in the [threat model](../../02_AI_AND_MCP_SECURITY_THREAT_MODEL.md).
