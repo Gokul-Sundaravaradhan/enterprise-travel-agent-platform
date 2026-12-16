@@ -99,6 +99,34 @@ services:
       start_period: 15s
     restart: unless-stopped
 
+  # Identity API (tenants, users, role tiers). Read-only, no personal data, no authentication until SP03, so it is
+  # only for local use and tests for now; the agent smoke test below does not depend on it.
+  identity_api:
+    build:
+      context: .
+      dockerfile: identity_api/Dockerfile
+    image: travel-agent/identity-api:local
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-travel}:${POSTGRES_PASSWORD:-travel_dev_password}@postgres:5432/${POSTGRES_DB:-travel_agent}
+    ports:
+      - "8002:8002"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/ready', timeout=3)",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
+
   # One-shot smoke test: runs a prompt through agent -> MCP servers (stdio, inside this container) -> REST APIs, then exits.
   agent:
     build:

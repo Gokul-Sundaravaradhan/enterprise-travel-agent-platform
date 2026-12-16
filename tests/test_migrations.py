@@ -13,6 +13,7 @@ pytestmark = pytest.mark.db
 SERVICES = {
     "flight_api": ("flight", {"airlines", "airports", "flights"}),
     "hotel_api": ("hotel", {"hotels", "hotel_offers"}),
+    "identity_api": ("identity", {"tenants", "role_tiers", "users"}),
 }
 
 
@@ -30,7 +31,7 @@ def test_upgrade_creates_each_services_schema_tables_and_own_version_history(mig
 
         present = tables_in(migrations_database_url, schema)
         assert tables <= present
-        # The version table lives in the service's own schema, so the two histories never interfere.
+        # The version table lives in the service's own schema, so the histories never interfere.
         assert "alembic_version" in present
         assert fetch_all(migrations_database_url, f"SELECT version_num FROM {schema}.alembic_version") == [("0001",)]
 
@@ -45,23 +46,27 @@ def test_services_do_not_create_tables_in_each_others_schemas(migrations_databas
     for service in SERVICES:
         run_alembic(service, migrations_database_url, "upgrade", "head")
 
-    assert not (SERVICES["hotel_api"][1] & tables_in(migrations_database_url, "flight"))
-    assert not (SERVICES["flight_api"][1] & tables_in(migrations_database_url, "hotel"))
+    for owner, (_owner_schema, owner_tables) in SERVICES.items():
+        for other, (other_schema, _other_tables) in SERVICES.items():
+            if owner != other:
+                assert not (owner_tables & tables_in(migrations_database_url, other_schema)), (
+                    f"{owner} tables found in the {other_schema} schema"
+                )
 
 
-def test_downgrade_and_upgrade_round_trip_leaves_the_other_service_untouched(migrations_database_url):
-    flight_tables = SERVICES["flight_api"][1]
-    hotel_tables = SERVICES["hotel_api"][1]
+def test_downgrade_and_upgrade_round_trip_leaves_the_other_services_untouched(migrations_database_url):
     for service in SERVICES:
         run_alembic(service, migrations_database_url, "upgrade", "head")
 
-    run_alembic("flight_api", migrations_database_url, "downgrade", "base")
-    assert not (flight_tables & tables_in(migrations_database_url, "flight"))
-    assert hotel_tables <= tables_in(migrations_database_url, "hotel")
+    for service, (schema, tables) in SERVICES.items():
+        run_alembic(service, migrations_database_url, "downgrade", "base")
+        assert not (tables & tables_in(migrations_database_url, schema))
+        for other, (other_schema, other_tables) in SERVICES.items():
+            if other != service:
+                assert other_tables <= tables_in(migrations_database_url, other_schema)
 
-    run_alembic("flight_api", migrations_database_url, "upgrade", "head")
-    assert flight_tables <= tables_in(migrations_database_url, "flight")
-    assert hotel_tables <= tables_in(migrations_database_url, "hotel")
+        run_alembic(service, migrations_database_url, "upgrade", "head")
+        assert tables <= tables_in(migrations_database_url, schema)
 
 
 def test_the_current_revision_is_reported_per_service(migrations_database_url):
