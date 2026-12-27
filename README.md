@@ -240,9 +240,9 @@ terraform -chdir=infra/terraform validate
 
 We are incrementally productionizing the platform through the following phases:
 
-- [x] **SP00:** Platform, DX & Repo Standardization _(Continuous track — naming symmetry, MCP 2.x baseline, dependency locking, and linting/formatting both locally and in CI done; ongoing platform, tooling and chore tasks)_
+- [x] **SP00:** Platform, DX & Repo Standardization _(Continuous track — naming symmetry, MCP 2.x baseline, dependency locking, linting/formatting in CI, and tamper-evident audit trail foundation done; ongoing platform, tooling, and chore tasks)_
 - [x] **SP01:** CI/CD Pipelines, Dockerization & Serverless Terraform IaC _(Completed — CI, Docker & Compose, Terraform & CD to Cloud Run)_
-- [ ] **SP02:** Productionizing Flight & Hotel Core Microservices (Async Postgres, Row-Level Locking, Background Email Workers) _(Active — TASK-2.1: async PostgreSQL migration)_
+- [ ] **SP02:** Productionizing Flight & Hotel Core Microservices (Async Postgres, Row-Level Locking, Background Email Workers) _(Active — async Postgres and identity/role tiers complete; next: state-changing booking flows)_
 - [ ] **SP03:** Stateless Streamable HTTP MCP Layer, Auth & Security Guardrails
 - [ ] **SP04:** LangGraph Multi-Agent Architecture & HITL Workflows
 - [ ] **SP05:** Native Policy RAG MCP Server & FinOps Sandbox MCP Server

@@ -2,7 +2,7 @@
 
 **Product:** Enterprise Corporate Travel, Expense & Policy Compliance Platform
 **Repository:** `enterprise-travel-agent-platform`
-**Status:** Draft v1 — initialized in SP00
+**Status:** Active — SP01 complete; SP00 ongoing (`TASK-0.1`, `TASK-0.2`, `TASK-0.7` complete); SP02 in progress (`TASK-2.1`, `TASK-2.2` complete)
 **Related:** [`01_STEP_0_POC_BASELINE_AUDIT.md`](01_STEP_0_POC_BASELINE_AUDIT.md)
 
 ---

@@ -6,7 +6,7 @@
 | PR            | Single PR (feat); the Terraform changes may be a second commit in the same PR                                                                                                     |
 | Branch        | `feat/sp00-t07-agent-audit-trail`                                                                                                                                                 |
 | Target branch | `productionize`                                                                                                                                                                   |
-| Status        | **Fully specified; implementation deferred.** Writing this document changes no code, migrations or Terraform                                                                      |
+| Status        | **Completed.** Writing this document changes no code, migrations or Terraform                                                                                                     |
 | Sequencing    | After SP02 TASK-2.2 (identity) and **before SP02 TASK-2.3** (the first state-changing actions), alongside or after TASK-0.4 and TASK-0.5                                          |
 | Depends on    | SP02 TASK-2.1 (async Postgres, `common/` package), SP02 TASK-2.2 (opaque user and tenant IDs), SP00 TASK-0.4 (request IDs, redaction rules), SP01 (Terraform, Secret Manager, CD) |
 | Design        | [`06_AGENT_AUDIT_TRAIL_AND_ACCOUNTABILITY.md`](../../06_AGENT_AUDIT_TRAIL_AND_ACCOUNTABILITY.md) is the decision record; this task implements it                                  |
@@ -84,7 +84,9 @@ tests/audit/       the test suite
 | `audit_signer`      | Read events; insert checkpoints and segments                                                                          | The signer job only                                            |
 | `audit_maintenance` | Detach and drop partitions marked archived and verified                                                               | A controlled monthly step                                      |
 
-Triggers reject `UPDATE`, `DELETE` and `TRUNCATE` on the events table from every role except `audit_maintenance`, and ownership is not held by any runtime role. **Today** both services use the Neon project owner role, which can grant itself anything; this task therefore introduces a separate runtime role for the services (a Terraform and migration change) so that append-only is **prevented** and not merely detected. The hash chain and signed checkpoints remain the independent detection layer.
+Row-level triggers reject `UPDATE` and `DELETE` unconditionally (no role exemption); `TRUNCATE` is blocked by role privileges (never granted to runtime or reader roles), and `audit_maintenance` handles retention via partition `DETACH`/`DROP` rather than row deletes (planned). Ownership is not held by any runtime role. **Today** both services use the Neon project owner role, which can grant itself anything; this task therefore introduces a separate runtime role for the services (a Terraform and migration change) so that append-only is **prevented** and not merely detected. The hash chain and signed checkpoints remain the independent detection layer.
+
+- Services migrate via `MIGRATION_DATABASE_URL` (defaulting to `DATABASE_URL`) and serve traffic as `travel_app_rt`. `RUN_MIGRATIONS_ON_START=false` is the hook for `db_migration_mode = "job"`.
 
 ### 3.4 Typed events and redaction
 
@@ -96,6 +98,8 @@ Triggers reject `UPDATE`, `DELETE` and `TRUNCATE` on the events table from every
 ### 3.5 Hashing and canonical form
 
 A canonical serialization (sorted keys, fixed number and string encoding) is the single input to every hash, so verification is reproducible across processes and versions. `record_hash = SHA-256(canonical(record without hashes) || prev_hash)`. The schema version is part of the record, so the canonical form can evolve without invalidating old rows.
+
+- The partitioned primary key is `(occurred_at, stream, seq)`. For chained streams, global `(stream, seq)` continuity across partitions is enforced through locked `audit.stream_heads` rows (`audit.next_chain_position()`) and verified by `audit verify`.
 
 ### 3.6 The same-transaction write and its failure modes
 
@@ -191,7 +195,7 @@ A request context object carries the principal, actor, delegation and correlatio
 | AC19 | `terraform fmt`, `validate` and plan pass; no priced resource is added; free-tier assumptions are verified and recorded in the results table.                                                        |
 | AC20 | A runbook and README section cover verification, key rotation, compromise procedure, the archive lock warning, and the standard forensic queries.                                                    |
 
-### Results (recorded at implementation)
+### Results (recorded at implementation) - PENDING
 
 | Item                                                                                     | Measured |
 | ---------------------------------------------------------------------------------------- | -------- |

@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from common.db import build_engine, check_ready, env_flag, get_connection, migrate_and_seed
+from common.db import check_ready, env_flag, get_connection, initialize_database
 from identity_api.database import MIGRATION_LOCK_KEY, role_tiers, tenants, user_select, users
 from identity_api.ids import format_tenant_id, format_user_id, parse_tenant_id, parse_user_id
 from identity_api.seed import seed_mock_data
@@ -57,18 +57,16 @@ class UserOut(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Create the engine, migrate and seed the database, then serve; dispose the engine on shutdown."""
-    engine = build_engine()
-    try:
-        await migrate_and_seed(
-            engine,
-            migrations_dir=Path(__file__).with_name("migrations"),
-            lock_key=MIGRATION_LOCK_KEY,
-            seed=seed_mock_data if env_flag("SEED_MOCK_DATA", default=True) else None,
-        )
-    except BaseException:
-        await engine.dispose()
-        raise
+    """Migrate and seed the database, then serve; dispose the engine on shutdown.
+
+    Which connection migrates and which one serves requests is decided by the environment (see
+    common.db.initialize_database).
+    """
+    engine = await initialize_database(
+        migrations_dir=Path(__file__).with_name("migrations"),
+        lock_key=MIGRATION_LOCK_KEY,
+        seed=seed_mock_data if env_flag("SEED_MOCK_DATA", default=True) else None,
+    )
     app.state.engine = engine
     try:
         yield

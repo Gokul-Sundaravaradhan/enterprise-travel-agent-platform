@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from common.db import MAX_BIGINT, build_engine, check_ready, env_flag, get_connection, migrate_and_seed
+from common.db import MAX_BIGINT, check_ready, env_flag, get_connection, initialize_database
 from flight_api.database import MIGRATION_LOCK_KEY, flight_select, flights
 from flight_api.seed import seed_mock_data
 
@@ -21,22 +21,17 @@ DbConnection = Annotated[AsyncConnection, Depends(get_connection)]
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """Create the engine, migrate and seed the database, then serve; dispose the engine on shutdown.
+    """Migrate and seed the database, then serve; dispose the engine on shutdown.
 
     uvicorn finishes this start-up before it opens the listening socket, so a failed migration stops the
-    process and the platform never routes traffic to a half-initialized instance.
+    process and the platform never routes traffic to a half-initialized instance. Which connection migrates and
+    which one serves requests is decided by the environment (see common.db.initialize_database).
     """
-    engine = build_engine()
-    try:
-        await migrate_and_seed(
-            engine,
-            migrations_dir=Path(__file__).with_name("migrations"),
-            lock_key=MIGRATION_LOCK_KEY,
-            seed=seed_mock_data if env_flag("SEED_MOCK_DATA", default=True) else None,
-        )
-    except BaseException:
-        await engine.dispose()
-        raise
+    engine = await initialize_database(
+        migrations_dir=Path(__file__).with_name("migrations"),
+        lock_key=MIGRATION_LOCK_KEY,
+        seed=seed_mock_data if env_flag("SEED_MOCK_DATA", default=True) else None,
+    )
     app.state.engine = engine
     try:
         yield
