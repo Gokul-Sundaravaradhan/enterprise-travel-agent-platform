@@ -46,7 +46,7 @@ def test_cli_upgrade_creates_the_schema_with_its_own_version_history(cli_databas
     run_alembic("common/audit", cli_database_url, "upgrade", "head")
 
     assert AUDIT_TABLES <= audit_tables(cli_database_url)
-    assert fetch_all(cli_database_url, "SELECT version_num FROM audit.alembic_version") == [("0001",)]
+    assert fetch_all(cli_database_url, "SELECT version_num FROM audit.alembic_version") == [("0002",)]
     # Alembic's own version table is owned by audit_owner too, because the migration runs under that role.
     assert fetch_all(
         cli_database_url,
