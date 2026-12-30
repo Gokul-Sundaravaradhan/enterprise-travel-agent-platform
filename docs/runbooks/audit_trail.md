@@ -92,7 +92,7 @@ This comes **before** the first migration: the audit migration runs as `audit_ow
 $env:MIGRATION_DATABASE_URL = gcloud secrets versions access latest --secret travel-agent-database-url --project $PROJECT
 python scripts/bootstrap_neon_audit_roles.py --prepare-nologin
 foreach ($role in "travel_app_rt", "audit_signer", "audit_maintenance") {
-  neon roles reset-password $role --project-id <neon-project-id> --branch main
+  neon roles reset-password $role --project-id "little-poetry-15200818" --branch main
 }
 python scripts/bootstrap_neon_audit_roles.py --enable-login
 Remove-Item Env:MIGRATION_DATABASE_URL
@@ -115,7 +115,7 @@ The job can run again safely. The new images never migrate and still use the old
 Use the **direct** Neon host from the console. The values go to `gcloud` on standard input, never to a file.
 
 ```powershell
-$NEONHOST = "<direct-host>"
+$NEONHOST = "ep-misty-waterfall-bec4vnvs.c-9.us-east-2.aws.neon.tech"
 $RTPASS   = Read-Host "travel_app_rt password"
 $app = @{
   DATABASE_URL      = "postgresql://travel_app_rt:$RTPASS@$NEONHOST/travel_agent?sslmode=require"

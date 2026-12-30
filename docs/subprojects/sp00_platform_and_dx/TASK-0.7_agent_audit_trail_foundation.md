@@ -6,7 +6,7 @@
 | PR            | Single PR (feat); the Terraform changes may be a second commit in the same PR                                                                                                     |
 | Branch        | `feat/sp00-t07-agent-audit-trail`                                                                                                                                                 |
 | Target branch | `productionize`                                                                                                                                                                   |
-| Status        | **Complete (repository scope), with open items; not yet deployed.** See Sign-off below                                                                                            |
+| Status        | **Deployed and verified on `feat/sp00-t07-agent-audit-trail` (pending PR merge to `main` and `productionize`).** See Sign-off below                                               |
 | Sequencing    | After SP02 TASK-2.2 (identity) and **before SP02 TASK-2.3** (the first state-changing actions), alongside or after TASK-0.4 and TASK-0.5                                          |
 | Depends on    | SP02 TASK-2.1 (async Postgres, `common/` package), SP02 TASK-2.2 (opaque user and tenant IDs), SP00 TASK-0.4 (request IDs, redaction rules), SP01 (Terraform, Secret Manager, CD) |
 | Design        | [`06_AGENT_AUDIT_TRAIL_AND_ACCOUNTABILITY.md`](../../06_AGENT_AUDIT_TRAIL_AND_ACCOUNTABILITY.md) is the decision record; this task implements it                                  |
@@ -229,14 +229,18 @@ The measured journey has 6 events; the design assumed about 20, so real journeys
 
 ### Sign-off
 
-The repository work is written. The Python tests and Terraform commands for the migration job, secret bundles and startup change **have not been run on this branch**. The role bootstrap and bundle loader were tried against a scratch Postgres 16. These items are open:
+Repository tests (`pytest`), `terraform validate`, `terraform plan`, and `terraform apply` have been executed on `feat/sp00-t07-agent-audit-trail`, and the first deployment is live and verified in GCP (`enterprise-travel-agent-514215`, `us-central1`) and Neon (`little-poetry-15200818`):
 
-| Criterion | Open item                                                                                                                                                                                                           |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| AC2       | Implemented, not yet deployed: run the runbook's first deployment (bootstrap, migration job, secret bundles, cutover) and its live verification. The audit migrations have not been run under a non-superuser owner |
-| AC13      | `terraform destroy` fails once the bucket holds objects, until the retention policy is removed and the bucket emptied                                                                                               |
-| AC19      | `validate` passed before the migration job and bundle changes and must be rerun; `plan` and `apply` have not been run                                                                                               |
-| Rollout   | CD does not run migrations or update the jobs. Until this branch is merged, nothing else may be pushed to `productionize`                                                                                           |
+- **Database roles and migrations:** `travel_app_rt`, `audit_signer`, and `audit_maintenance` were bootstrapped via `scripts/bootstrap_neon_audit_roles.py` without `neon_superuser` inheritance, and `db-migrate` applied the audit migrations as `audit_owner`. Live checks connected as `travel_app_rt` confirmed `permission denied` on `DELETE FROM audit.events` and `CREATE TABLE flight_api.rogue`.
+- **Secrets and service cutover:** `travel-agent-app-secrets` (`DATABASE_URL`, `AUDIT_HMAC_PEPPER`, `REDIS_URL`), `travel-agent-audit-signer-db-url`, and `travel-agent-audit-maintenance-db-url` were provisioned as BOM-free UTF-8 secrets (5 active secret versions total, within GCP Secret Manager's 6-version free tier). `flight-api` and `hotel-api` cut over to `APP_SECRETS_JSON` with `DATABASE_URL` and `REDIS_URL` removed, and `/ready` returned HTTP 200 on both services.
+- **Audit jobs and IAM isolation:** With `audit_signing_enabled = true` and `audit_archive_lock_retention = false`, both `audit-signer` (`no new rows`) and `audit-archiver` (`no month to archive`) ran to completion, Cloud Scheduler triggers (`audit-signer-schedule` and `audit-archiver-schedule`) are active, and `audit-signer` has no IAM access to `travel-agent-audit-maintenance-db-url`.
+
+| Item    | State / Operational Note                                                                                                                                                                                       |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AC2     | **Verified live:** Neon non-superuser bootstrap, `db-migrate` execution, 5-secret bundle cutover, `/ready` health checks, `travel_app_rt` write/DDL denials, and `audit-signer` / `audit-archiver` runs passed |
+| AC19    | **Verified live:** `terraform validate`, `terraform plan`, and `terraform apply` completed cleanly (including removing `template[0].revision` from `ignore_changes` on Cloud Run services)                     |
+| AC13    | **Standing constraint:** `terraform destroy` fails once `enterprise-travel-agent-514215-audit-archive` holds objects until the retention policy is removed and the bucket is emptied                           |
+| Rollout | **Open until merge:** CD does not run migrations or update Cloud Run jobs. Do not push other changes to `productionize` until this branch is merged into `main` and `productionize`                            |
 
 ## 5. Verification Commands
 
