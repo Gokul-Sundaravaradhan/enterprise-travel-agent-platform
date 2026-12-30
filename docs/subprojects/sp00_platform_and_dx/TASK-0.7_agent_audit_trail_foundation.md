@@ -6,7 +6,7 @@
 | PR            | Single PR (feat); the Terraform changes may be a second commit in the same PR                                                                                                     |
 | Branch        | `feat/sp00-t07-agent-audit-trail`                                                                                                                                                 |
 | Target branch | `productionize`                                                                                                                                                                   |
-| Status        | **Fully specified; implementation deferred.** Writing this document changes no code, migrations or Terraform                                                                      |
+| Status        | **Deployed and verified on `feat/sp00-t07-agent-audit-trail` (pending PR merge to `main` and `productionize`).** See Sign-off below                                               |
 | Sequencing    | After SP02 TASK-2.2 (identity) and **before SP02 TASK-2.3** (the first state-changing actions), alongside or after TASK-0.4 and TASK-0.5                                          |
 | Depends on    | SP02 TASK-2.1 (async Postgres, `common/` package), SP02 TASK-2.2 (opaque user and tenant IDs), SP00 TASK-0.4 (request IDs, redaction rules), SP01 (Terraform, Secret Manager, CD) |
 | Design        | [`06_AGENT_AUDIT_TRAIL_AND_ACCOUNTABILITY.md`](../../06_AGENT_AUDIT_TRAIL_AND_ACCOUNTABILITY.md) is the decision record; this task implements it                                  |
@@ -35,7 +35,7 @@ It stays within the standing rule: **nothing costs money**, and the design state
 | Archival                                         | Monthly export to a signed segment in Cloud Storage; partition detach only after verified archive                                                       |
 | Infrastructure (Terraform, planned here)         | Roles, archive bucket with an unlocked-by-default retention policy, signer job, scheduler, secrets, IAM split, variables (3.10)                         |
 | Tests                                            | Schema, redaction, append-only, same-transaction, concurrency, tamper, signature, archival, lineage and retention tests (3.11)                          |
-| Docs                                             | An operations runbook: verification, key rotation, compromise procedure, archive lock warning; README section                                           |
+| Docs                                             | An operations [runbook](../../runbooks/audit_trail.md): verification, key rotation, compromise procedure, archive lock warning; README section          |
 | Reference integration                            | A test-only action that exercises the whole path (a throwaway resource table), proving the contract before SP02 uses it                                 |
 
 ### Out of scope
@@ -84,7 +84,9 @@ tests/audit/       the test suite
 | `audit_signer`      | Read events; insert checkpoints and segments                                                                          | The signer job only                                            |
 | `audit_maintenance` | Detach and drop partitions marked archived and verified                                                               | A controlled monthly step                                      |
 
-Triggers reject `UPDATE`, `DELETE` and `TRUNCATE` on the events table from every role except `audit_maintenance`, and ownership is not held by any runtime role. **Today** both services use the Neon project owner role, which can grant itself anything; this task therefore introduces a separate runtime role for the services (a Terraform and migration change) so that append-only is **prevented** and not merely detected. The hash chain and signed checkpoints remain the independent detection layer.
+Row-level triggers reject `UPDATE` and `DELETE` unconditionally (no role exemption); `TRUNCATE` is blocked by role privileges (never granted to runtime or reader roles), and `audit_maintenance` handles retention via partition `DETACH`/`DROP` rather than row deletes (planned). Ownership is not held by any runtime role. **Today** both services use the Neon project owner role, which can grant itself anything; this task therefore introduces a separate runtime role for the services (a Terraform and migration change) so that append-only is **prevented** and not merely detected. The hash chain and signed checkpoints remain the independent detection layer.
+
+- Services do not migrate on start (`RUN_MIGRATIONS_ON_START` defaults to `false`) and serve traffic as `travel_app_rt`. The `db-migrate` Cloud Run job (`python -m ops.migrate`) migrates every schema over the owner connection.
 
 ### 3.4 Typed events and redaction
 
@@ -96,6 +98,8 @@ Triggers reject `UPDATE`, `DELETE` and `TRUNCATE` on the events table from every
 ### 3.5 Hashing and canonical form
 
 A canonical serialization (sorted keys, fixed number and string encoding) is the single input to every hash, so verification is reproducible across processes and versions. `record_hash = SHA-256(canonical(record without hashes) || prev_hash)`. The schema version is part of the record, so the canonical form can evolve without invalidating old rows.
+
+- The partitioned primary key is `(occurred_at, stream, seq)`. For chained streams, global `(stream, seq)` continuity across partitions is enforced through locked `audit.stream_heads` rows (`audit.next_chain_position()`) and verified by `audit verify`.
 
 ### 3.6 The same-transaction write and its failure modes
 
@@ -113,13 +117,13 @@ The signer is a small Cloud Run job under its own service account, triggered **o
 
 **Why daily.** On Neon's free plan (100 CU-hours a month, compute suspended after 5 idle minutes), a daily wake is about 0.6 CU-hours a month, an hourly one about 15, and a 15-minute schedule would keep compute running continuously (about 180 CU-hours) and exhaust the allowance. The schedule is therefore fixed at daily and is not a casual setting: changing it requires a documented change.
 
-**Key custody:** the Ed25519 private key is a secret readable only by the signer's service account (default, free within Secret Manager's six active versions: the project uses two today, and this task adds the signing key and the hashing pepper). A Cloud KMS signing key is preferable if its free tier is verified to cover software Ed25519 signing keys; otherwise it is not used. The public key and key ID are committed to the repository. Rotation introduces a new key ID, keeps the old public key published, and destroys superseded secret versions so the count stays within six.
+**Key custody:** the Ed25519 private key is a secret readable only by the `audit-signer` and `audit-archiver` service accounts (the archiver signs export manifests; see the residual risk in the design record, 8.5). Writers cannot read it. Secret Manager has six free active versions, and the steady state uses five: the app bundle (`DATABASE_URL`, pepper, `REDIS_URL`), the owner database URL, the `audit_signer` URL, the `audit_maintenance` URL (archiver only, so the signer cannot detach or drop partitions) and the signing key. A Cloud KMS signing key is preferable if its free tier is verified to cover software Ed25519 signing keys; otherwise it is not used. The public key and key ID are committed to the repository. Rotation introduces a new key ID, keeps the old public key published, and destroys superseded secret versions so the count stays within six.
 
 ### 3.8 Archive, retention and the lock toggle
 
 - **Hot window** in Postgres (default 30 days, a variable) and **12 months** in the archive.
 - **Monthly export:** a closed month becomes a compressed JSON-lines segment plus a manifest (row count, range, hash, signature), written to the bucket; a verification pass confirms the segment matches the database; only then does `audit_maintenance` detach and drop the partition, itself an audited step.
-- **Bucket:** standard class, in a region covered by Cloud Storage's always-free allowance (confirmed at implementation), uniform bucket-level access, no public access, the signer allowed to create but not delete objects, a lifecycle rule that removes segments after the retention period.
+- **Bucket:** standard class, in a region covered by Cloud Storage's always-free allowance (confirmed at implementation), uniform bucket-level access, no public access, the signer and archiver allowed to create and read but not delete or overwrite objects (no Object Versioning, which excludes a retention policy), a lifecycle rule that removes segments after the retention period.
 - **`terraform destroy` safety:** a retention policy is always configured, but its **lock is a variable, `audit_archive_lock_retention`, defaulting to `false`**. Locking is irreversible and would prevent deleting the bucket (and complicate project cleanup) until retention expires, so enabling it is a deliberate production decision, documented in the variable description, the runbook and the pull request.
 
 ### 3.9 The integration contract for other tasks
@@ -137,15 +141,15 @@ A request context object carries the principal, actor, delegation and correlatio
 
 ### 3.10 Terraform and infrastructure changes (planned, applied at implementation)
 
-| Item                    | Detail                                                                                                                                                                   |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Neon roles              | The runtime role for the services, plus the audit roles in 3.3; grants applied by migration                                                                              |
-| Archive bucket          | Standard class, qualifying region, uniform access, retention policy, `audit_archive_lock_retention` (default `false`), lifecycle rule, IAM split (creator versus reader) |
-| Signer job and schedule | A Cloud Run job under a dedicated service account, a daily Cloud Scheduler trigger                                                                                       |
-| Secrets                 | The signing key and the hashing pepper in Secret Manager, with access limited per secret to the identities in 3.7 and 3.4                                                |
-| Variables               | `audit_hot_days`, `audit_retention_months`, `audit_archive_region`, `audit_archive_lock_retention`, `audit_signing_enabled`                                              |
-| APIs                    | Cloud Scheduler and Cloud Storage (and Cloud Run jobs where needed)                                                                                                      |
-| Checks                  | `terraform fmt`, `validate` and plan in CI; no priced resource; the count of active secret versions documented and kept within six                                       |
+| Item                    | Detail                                                                                                                                                                                                                                                                          |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Neon roles              | Created by `scripts/db/audit_roles.sql`, on Neon through `scripts/bootstrap_neon_audit_roles.py`, not by Terraform; grants on audit objects applied by migration                                                                                                                |
+| Archive bucket          | Standard class, qualifying region, uniform access, retention policy, `audit_archive_lock_retention` (default `false`), lifecycle rule, IAM split (creator versus reader)                                                                                                        |
+| Signer job and schedule | A Cloud Run job under a dedicated service account, a daily Cloud Scheduler trigger                                                                                                                                                                                              |
+| Secrets                 | `travel-agent-app-secrets` (app bundle), `travel-agent-database-url` (owner, migration job only), `travel-agent-audit-signer-db-url`, `travel-agent-audit-maintenance-db-url` (archiver only) and the standalone signing key; values except the owner URL are added out of band |
+| Variables               | `audit_hot_days`, `audit_retention_months`, `audit_archive_region`, `audit_archive_lock_retention`, `audit_signing_enabled`                                                                                                                                                     |
+| APIs                    | Cloud Scheduler and Cloud Storage (and Cloud Run jobs where needed)                                                                                                                                                                                                             |
+| Checks                  | `terraform fmt`, `validate` and plan in CI; no priced resource; the count of active secret versions documented and kept within six                                                                                                                                              |
 
 ### 3.11 Test strategy
 
@@ -168,42 +172,79 @@ A request context object carries the principal, actor, delegation and correlatio
 
 ## 4. Acceptance Criteria
 
-| #    | Criterion                                                                                                                                                                                            |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| AC1  | The `audit` schema (events with monthly partitions, stream heads, checkpoints, segments) exists through migrations with their own Alembic environment.                                               |
-| AC2  | The roles in 3.3 exist (Terraform in Neon, an init script locally); the services run on a runtime role that is **not** the owner of the audit objects.                                               |
-| AC3  | The runtime role cannot `UPDATE`, `DELETE` or `TRUNCATE` audit events; the test runs as a non-owner role and proves it.                                                                              |
-| AC4  | Every event type has a strict typed model rejecting unknown fields and free text; a sentinel secret and personal value never reach the audit data.                                                   |
-| AC5  | A state-changing event commits atomically with the business change (rollback leaves no row; audit failure blocks the change); read-only events degrade to a bounded spool with a loss counter.       |
-| AC6  | Authority and state streams are chained at insert, and parallel writers produce a gapless, fork-free chain.                                                                                          |
-| AC7  | High-volume streams are Merkle-sealed, and the seals form a verifiable chain.                                                                                                                        |
-| AC8  | A daily, conditional signer writes an Ed25519-signed checkpoint only when new rows exist, otherwise exits after one cheap query; the schedule is daily and documented as not to be shortened.        |
-| AC9  | The signing key and the hashing pepper are held in Secret Manager within the six free active versions; the signing key is readable only by the signer, and writers cannot read it.                   |
-| AC10 | The public signing key and key ID are committed; checkpoints verify against them, and key rotation and compromise handling are documented in the runbook.                                            |
-| AC11 | `audit verify` detects modification, deletion, insertion, reordering and a wrong or missing signature, and reports the first offending sequence.                                                     |
-| AC12 | Monthly export writes a signed segment and manifest; partitions are detached only after a verified archive; verification spans the archive boundary.                                                 |
-| AC13 | The archive bucket uses a qualifying free-tier region and a retention policy; `audit_archive_lock_retention` exists and defaults to `false`, and `terraform destroy` succeeds with the default.      |
-| AC14 | The hot window (default 30 days) and the 12-month archive retention are configurable; the signer reports audit size and raises an error above the storage threshold.                                 |
-| AC15 | Reads go through `audit_reader` views and are recorded as `audit.access`.                                                                                                                            |
-| AC16 | The correlation chain (user message hash, run, plan, step, tool call, downstream request, transaction, resource) is stored, and a lineage test traces one flow end to end without relying on traces. |
-| AC17 | Eval and PR-tier runs write nothing to the audit store.                                                                                                                                              |
-| AC18 | A reference integration (a test-only action) exercises the full path and documents the contract in 3.9 for SP02, SP03 and SP04.                                                                      |
-| AC19 | `terraform fmt`, `validate` and plan pass; no priced resource is added; free-tier assumptions are verified and recorded in the results table.                                                        |
-| AC20 | A runbook and README section cover verification, key rotation, compromise procedure, the archive lock warning, and the standard forensic queries.                                                    |
+| #    | Criterion                                                                                                                                                                                                                                                                                            |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AC1  | The `audit` schema (events with monthly partitions, stream heads, checkpoints, segments) exists through migrations with their own Alembic environment.                                                                                                                                               |
+| AC2  | The roles in 3.3 exist (Terraform in Neon, an init script locally); the services run on a runtime role that is **not** the owner of the audit objects.                                                                                                                                               |
+| AC3  | The runtime role cannot `UPDATE`, `DELETE` or `TRUNCATE` audit events; the test runs as a non-owner role and proves it.                                                                                                                                                                              |
+| AC4  | Every event type has a strict typed model rejecting unknown fields and free text; a sentinel secret and personal value never reach the audit data.                                                                                                                                                   |
+| AC5  | A state-changing event commits atomically with the business change (rollback leaves no row; audit failure blocks the change); read-only events degrade to a bounded spool with a loss counter.                                                                                                       |
+| AC6  | Authority and state streams are chained at insert, and parallel writers produce a gapless, fork-free chain.                                                                                                                                                                                          |
+| AC7  | High-volume streams are Merkle-sealed, and the seals form a verifiable chain.                                                                                                                                                                                                                        |
+| AC8  | A daily, conditional signer writes an Ed25519-signed checkpoint only when new rows exist, otherwise exits after one cheap query; the schedule is daily and documented as not to be shortened.                                                                                                        |
+| AC9  | The signing key and the hashing pepper are held in Secret Manager; the signing key is readable only by the `audit-signer` and `audit-archiver` service accounts (the archiver signs export manifests), and writers cannot read it. Active versions stay within the six free ones outside a rotation. |
+| AC10 | The public signing key and key ID are committed; checkpoints verify against them, and key rotation and compromise handling are documented in the runbook.                                                                                                                                            |
+| AC11 | `audit verify` detects modification, deletion, insertion, reordering and a wrong or missing signature, and reports the first offending sequence.                                                                                                                                                     |
+| AC12 | Monthly export writes a signed segment and manifest; partitions are detached only after a verified archive; verification spans the archive boundary.                                                                                                                                                 |
+| AC13 | The archive bucket uses a qualifying free-tier region and a retention policy; `audit_archive_lock_retention` exists and defaults to `false`, and `terraform destroy` succeeds with the default.                                                                                                      |
+| AC14 | The hot window (default 30 days) and the 12-month archive retention are configurable; the signer reports audit size and raises an error above the storage threshold.                                                                                                                                 |
+| AC15 | Reads go through `audit_reader` views and are recorded as `audit.access`.                                                                                                                                                                                                                            |
+| AC16 | The correlation chain (user message hash, run, plan, step, tool call, downstream request, transaction, resource) is stored, and a lineage test traces one flow end to end without relying on traces.                                                                                                 |
+| AC17 | Eval and PR-tier runs write nothing to the audit store.                                                                                                                                                                                                                                              |
+| AC18 | A reference integration (a test-only action) exercises the full path and documents the contract in 3.9 for SP02, SP03 and SP04.                                                                                                                                                                      |
+| AC19 | `terraform fmt`, `validate` and plan pass; no priced resource is added; free-tier assumptions are verified and recorded in the results table.                                                                                                                                                        |
+| AC20 | A runbook and README section cover verification, key rotation, compromise procedure, the archive lock warning, and the standard forensic queries.                                                                                                                                                    |
 
-### Results (recorded at implementation)
+### Results (recorded 29 December 2026)
 
-| Item                                                                                     | Measured |
-| ---------------------------------------------------------------------------------------- | -------- |
-| Bytes per event type, and per booking journey                                            |          |
-| Hot-window size at 100 journeys a day                                                    |          |
-| Neon compute hours consumed per month by the signer                                      |          |
-| Verified free-tier terms (Secret Manager, Scheduler, Cloud Run jobs, bucket region, KMS) |          |
-| Cost of the audit write on a booking transaction (milliseconds)                          |          |
+`reference_action --journeys 100`, local Postgres, runtime role `travel_app_rt`:
+
+| Step      | Canonical record bytes |
+| --------- | ---------------------- |
+| started   | 515                    |
+| search    | 769                    |
+| requested | 676                    |
+| granted   | 777                    |
+| booked    | 805                    |
+| ended     | 513                    |
+| **Total** | **4,055** per journey  |
+
+| Item                                 | Result                                                                                       |
+| ------------------------------------ | -------------------------------------------------------------------------------------------- |
+| Median booking transaction           | 10.13 ms without audit, 21.86 ms with audit: **11.73 ms overhead** (local; Neon will differ) |
+| 30 days at 100 journeys a day        | 4,055 x 100 x 30 = 12.2 MB, 1.2% of 1 GB                                                     |
+| Peak hot window (about 63 days)      | 25.5 MB; about 38 MB (3.8%) with an assumed 1.5x for indexes                                 |
+| Conservative peak (design: 24 KB)    | 151 MB, 15% of 1 GB                                                                          |
+| Ceiling at a 250 MB audit budget     | about 650 journeys a day (measured size, 1.5x, 63 days)                                      |
+| 12-month archive                     | 148 MB uncompressed, 3% of 5 GB                                                              |
+| Neon compute for the signer          | **Not measured.** Design estimate 0.6 of 100 CU-hours a month                                |
+| Neon free plan (checked 29 Dec 2026) | 1 GB storage and 100 CU-hours per project                                                    |
+| Secret Manager                       | 5 secrets, 5 active versions of 6 free                                                       |
+| Cloud Scheduler                      | 3 jobs per billing account; 2 used (secondary source)                                        |
+| Cloud Storage                        | 5 GB-months in us-central1, us-east1, us-west1                                               |
+| Cloud KMS                            | Free allowance covers Autokey keys only; not used                                            |
+| Cloud Run jobs                       | Two small jobs, about 31 runs a month; free allowance not separately verified                |
+
+The measured journey has 6 events; the design assumed about 20, so real journeys will be larger. Sizes are record bytes, not table size on disk.
+
+### Sign-off
+
+Repository tests (`pytest`), `terraform validate`, `terraform plan`, and `terraform apply` have been executed on `feat/sp00-t07-agent-audit-trail`, and the first deployment is live and verified in GCP (`enterprise-travel-agent-514215`, `us-central1`) and Neon (`little-poetry-15200818`):
+
+- **Database roles and migrations:** `travel_app_rt`, `audit_signer`, and `audit_maintenance` were bootstrapped via `scripts/bootstrap_neon_audit_roles.py` without `neon_superuser` inheritance, and `db-migrate` applied the audit migrations as `audit_owner`. Live checks connected as `travel_app_rt` confirmed `permission denied` on `DELETE FROM audit.events` and `CREATE TABLE flight_api.rogue`.
+- **Secrets and service cutover:** `travel-agent-app-secrets` (`DATABASE_URL`, `AUDIT_HMAC_PEPPER`, `REDIS_URL`), `travel-agent-audit-signer-db-url`, and `travel-agent-audit-maintenance-db-url` were provisioned as BOM-free UTF-8 secrets (5 active secret versions total, within GCP Secret Manager's 6-version free tier). `flight-api` and `hotel-api` cut over to `APP_SECRETS_JSON` with `DATABASE_URL` and `REDIS_URL` removed, and `/ready` returned HTTP 200 on both services.
+- **Audit jobs and IAM isolation:** With `audit_signing_enabled = true` and `audit_archive_lock_retention = false`, both `audit-signer` (`no new rows`) and `audit-archiver` (`no month to archive`) ran to completion, Cloud Scheduler triggers (`audit-signer-schedule` and `audit-archiver-schedule`) are active, and `audit-signer` has no IAM access to `travel-agent-audit-maintenance-db-url`.
+
+| Item    | State / Operational Note                                                                                                                                                                                       |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AC2     | **Verified live:** Neon non-superuser bootstrap, `db-migrate` execution, 5-secret bundle cutover, `/ready` health checks, `travel_app_rt` write/DDL denials, and `audit-signer` / `audit-archiver` runs passed |
+| AC19    | **Verified live:** `terraform validate`, `terraform plan`, and `terraform apply` completed cleanly (including removing `template[0].revision` from `ignore_changes` on Cloud Run services)                     |
+| AC13    | **Standing constraint:** `terraform destroy` fails once `enterprise-travel-agent-514215-audit-archive` holds objects until the retention policy is removed and the bucket is emptied                           |
+| Rollout | **Open until merge:** CD does not run migrations or update Cloud Run jobs. Do not push other changes to `productionize` until this branch is merged into `main` and `productionize`                            |
 
 ## 5. Verification Commands
 
-Run after implementation, from the repository root (PowerShell). Docker Desktop must be running. Module and script names are placeholders.
+The commands below were written before implementation and several are superseded (`verify`, `sign`, `export`, `queries` and `reference_action` are subcommands of `python -m common.audit`). Use the [runbook](../../runbooks/audit_trail.md).
 
 ```powershell
 # 0. Setup and the audit test suite (AC3-AC7, AC11, AC15-AC18)
@@ -249,7 +290,7 @@ gcloud secrets list --format "table(name)"                                      
 
 ## 6. Rollout & Rollback
 
-- **Rollout:** apply the Terraform roles and secrets first, run the audit migrations, deploy the services on the new runtime role, then enable the signer. Run the reference action and the tamper drill in a non-production environment before SP02 TASK-2.3 starts using the contract.
+- **Rollout:** follow section 2 of the runbook: secrets and images, role bootstrap, the migration job, new service images, the secret bundle cutover, then the signer.
 - **Operations:** the runbook's weekly step is a read-only `audit verify`; the daily signer is automatic; archival is monthly.
 - **Rollback:** disable the signer (`audit_signing_enabled = false`) and stop emitting; the audit tables can remain, since nothing else depends on them until SP02 starts relying on them. Reverting the runtime-role change requires care and is documented in the runbook. Never lock the archive retention as part of a rollback.
 

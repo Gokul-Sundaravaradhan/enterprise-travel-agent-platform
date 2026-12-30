@@ -42,6 +42,8 @@ jobs:
       # Used by the pytest fixtures, and by the API processes started below (they inherit DATABASE_URL).
       TEST_DATABASE_URL: postgresql://travel:travel_ci_password@127.0.0.1:5432/travel_agent_test
       DATABASE_URL: postgresql://travel:travel_ci_password@127.0.0.1:5432/travel_agent_test
+      # Services do not migrate on start by default; the API processes below must.
+      RUN_MIGRATIONS_ON_START: "true"
 
     steps:
       - name: Check out repository
@@ -215,6 +217,18 @@ jobs:
             exit 1
           fi
           echo "hotel_api runs securely as non-root (UID $uid)"
+
+      - name: Build ops image (migration and audit jobs)
+        run: docker build -f ops/Dockerfile -t travel-agent/ops:test .
+
+      - name: Assert non-root execution (ops)
+        run: |
+          uid=$(docker run --rm travel-agent/ops:test id -u)
+          if [ "$uid" = "0" ]; then
+            echo "::error::ops container is running as root (UID 0)!"
+            exit 1
+          fi
+          echo "ops runs securely as non-root (UID $uid)"
 
   actionlint:
     name: Lint workflows (actionlint)

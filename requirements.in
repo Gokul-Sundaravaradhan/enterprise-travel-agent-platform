@@ -19,3 +19,7 @@ ruff>=0.17.4
 
 # Developer tooling
 pre-commit>=4.0.0
+
+# Audit trail: checkpoint signing and archive storage (TASK-0.7)
+cryptography>=43
+google-cloud-storage>=2.18

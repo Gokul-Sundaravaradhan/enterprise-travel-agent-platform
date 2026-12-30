@@ -55,6 +55,8 @@ services:
       # The service name `postgres` resolves over the Compose network. If you change POSTGRES_PASSWORD to
       # something with special characters, URL-encode it here.
       DATABASE_URL: postgresql://${POSTGRES_USER:-travel}:${POSTGRES_PASSWORD:-travel_dev_password}@postgres:5432/${POSTGRES_DB:-travel_agent}
+      # Local only: deployed services never migrate (a separate job does).
+      RUN_MIGRATIONS_ON_START: "true"
     ports:
       - "8000:8000"
     healthcheck:
@@ -83,6 +85,7 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-travel}:${POSTGRES_PASSWORD:-travel_dev_password}@postgres:5432/${POSTGRES_DB:-travel_agent}
+      RUN_MIGRATIONS_ON_START: "true"
     ports:
       - "8001:8001"
     healthcheck:
@@ -111,6 +114,7 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-travel}:${POSTGRES_PASSWORD:-travel_dev_password}@postgres:5432/${POSTGRES_DB:-travel_agent}
+      RUN_MIGRATIONS_ON_START: "true"
     ports:
       - "8002:8002"
     healthcheck:

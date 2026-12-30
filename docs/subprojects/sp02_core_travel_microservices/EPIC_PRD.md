@@ -1,7 +1,7 @@
 # EPIC SP02 — Productionizing Flight & Hotel Core Microservices
 
-**Status:** In Progress (TASK-2.1)
-**Depends on:** SP01 (Neon Postgres and `DATABASE_URL` secret provisioned by Terraform, Postgres in Docker Compose, CI/CD to Cloud Run)
+**Status:** In Progress — TASK-2.1 and TASK-2.2 complete; next: TASK-2.3
+**Depends on:** SP01 (Neon Postgres and `DATABASE_URL` secret provisioned by Terraform, Postgres in Docker Compose, CI/CD to Cloud Run) and SP00 `TASK-0.7` (audit trail foundation, required before `TASK-2.3`)
 **Master PRD:** [`../../00_MASTER_PRD.md`](../../00_MASTER_PRD.md)
 
 ## Goal

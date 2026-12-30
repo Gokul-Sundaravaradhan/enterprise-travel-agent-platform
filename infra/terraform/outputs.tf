@@ -33,3 +33,29 @@ output "github_actions_variables" {
     GCP_DEPLOYER_SA   = google_service_account.deployer.email
   }
 }
+
+output "app_secret_id" {
+  description = "Secret holding the app runtime JSON bundle. Its value is added outside Terraform."
+  value       = google_secret_manager_secret.app.secret_id
+}
+
+output "upstash_redis_url" {
+  description = "Redis URL to put into the app secret bundle as REDIS_URL."
+  value       = var.enable_upstash ? "rediss://default:${upstash_redis_database.main[0].password}@${upstash_redis_database.main[0].endpoint}:${upstash_redis_database.main[0].port}" : ""
+  sensitive   = true
+}
+
+output "audit_archive_bucket" {
+  description = "Bucket holding signed checkpoints and monthly audit segments."
+  value       = google_storage_bucket.audit_archive.name
+}
+
+output "audit_secret_ids" {
+  description = "Audit secret containers. Their versions are added outside Terraform."
+  value       = local.audit_secret_ids
+}
+
+output "audit_service_accounts" {
+  description = "Audit identities: signer, archiver and scheduler."
+  value       = { for key, account in google_service_account.audit : key => account.email }
+}

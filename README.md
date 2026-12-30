@@ -123,7 +123,7 @@ merge to productionize
   -> on failure: roll BOTH services back to the previous revisions automatically
 ```
 
-**What Terraform provisions:** Artifact Registry, two Cloud Run services (scale-to-zero, capped at 2 instances), Secret Manager secrets, least-privilege service accounts, Workload Identity Federation limited to this repository's `productionize` branch, a Neon Postgres project and an Upstash Redis database (free tiers). Their connection strings are injected into the services as `DATABASE_URL` / `REDIS_URL` through Secret Manager. Both APIs use `DATABASE_URL` (Neon Postgres, one schema per service) from SP02; `REDIS_URL` is used from SP03.
+**What Terraform provisions:** Artifact Registry, two Cloud Run services (scale-to-zero, capped at 2 instances), Secret Manager secrets, least-privilege service accounts, Workload Identity Federation limited to this repository's `productionize` branch, a Neon Postgres project and an Upstash Redis database (free tiers). The services read `DATABASE_URL` (the unprivileged `travel_app_rt` role) and `REDIS_URL` from one JSON secret. CD does not run schema migrations; a Cloud Run job does. See the [audit trail runbook](docs/runbooks/audit_trail.md), section 2, for the role bootstrap, the secret bundles and the cutover.
 
 **One-time setup** (you need a GCP project with billing enabled, plus Neon and Upstash accounts; see [TASK-1.4](docs/subprojects/sp01_cicd_and_serverless_infra/TASK-1.4_terraform_iac.md) for details):
 
@@ -148,10 +148,16 @@ _Terraform state contains secrets: never commit it (it is gitignored) and prefer
 
 ### 0. Start the database
 
-Both REST APIs need PostgreSQL. The Compose file provides it (the first start of each API creates its schema and seeds the mock data):
+Both REST APIs need PostgreSQL. The Compose file provides it:
 
 ```powershell
 docker compose up -d postgres
+```
+
+The APIs do **not** create their schema on start by default (in the cloud a separate job migrates). For local runs, opt in in each API terminal before starting it:
+
+```powershell
+$env:RUN_MIGRATIONS_ON_START="true"
 ```
 
 The APIs read `DATABASE_URL` and default to this Compose database (`postgresql://travel:travel_dev_password@127.0.0.1:5432/travel_agent`), so no configuration is needed locally. See `.env.example` for the other settings.
@@ -240,10 +246,14 @@ terraform -chdir=infra/terraform validate
 
 We are incrementally productionizing the platform through the following phases:
 
-- [x] **SP00:** Platform, DX & Repo Standardization _(Continuous track — naming symmetry, MCP 2.x baseline, dependency locking, and linting/formatting both locally and in CI done; ongoing platform, tooling and chore tasks)_
+- [x] **SP00:** Platform, DX & Repo Standardization _(Continuous track — naming symmetry, MCP 2.x baseline, dependency locking, linting/formatting in CI, and tamper-evident audit trail foundation done; ongoing platform, tooling, and chore tasks)_
 - [x] **SP01:** CI/CD Pipelines, Dockerization & Serverless Terraform IaC _(Completed — CI, Docker & Compose, Terraform & CD to Cloud Run)_
-- [ ] **SP02:** Productionizing Flight & Hotel Core Microservices (Async Postgres, Row-Level Locking, Background Email Workers) _(Active — TASK-2.1: async PostgreSQL migration)_
+- [ ] **SP02:** Productionizing Flight & Hotel Core Microservices (Async Postgres, Row-Level Locking, Background Email Workers) _(Active — async Postgres and identity/role tiers complete; next: state-changing booking flows)_
 - [ ] **SP03:** Stateless Streamable HTTP MCP Layer, Auth & Security Guardrails
 - [ ] **SP04:** LangGraph Multi-Agent Architecture & HITL Workflows
 - [ ] **SP05:** Native Policy RAG MCP Server & FinOps Sandbox MCP Server
 - [ ] **SP06:** Dynamic Model Router, Egress Validation, Observability & Evals
+
+## Audit trail
+
+Consequential actions are recorded in a tamper-evident `audit` schema with signed checkpoints and monthly archives. See the [audit trail runbook](docs/runbooks/audit_trail.md) for verification, key rotation, compromise handling, the archive lock warning and forensic queries, and the [design record](docs/06_AGENT_AUDIT_TRAIL_AND_ACCOUNTABILITY.md) for the decisions behind it.
