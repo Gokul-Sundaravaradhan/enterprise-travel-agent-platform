@@ -39,6 +39,8 @@ def postgres_url():
     ensure_database(url)
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("DATABASE_URL", url)
+        # Services do not migrate on start by default; the API and end-to-end tests rely on it, so opt in.
+        patch.setenv("RUN_MIGRATIONS_ON_START", "true")
         yield url
 
 

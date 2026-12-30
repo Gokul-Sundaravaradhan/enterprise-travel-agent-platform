@@ -7,6 +7,8 @@ Connections, each a different role:
 - ``AUDIT_READER_DATABASE_URL``: queries, after ``SET ROLE audit_reader``.
 - ``DATABASE_URL`` (the runtime role): the access events of queries, and the reference action.
 
+Surrounding whitespace in a database URL is ignored: a secret piped in from a shell usually ends with a newline.
+
 Exit codes: 0 success, 1 the audit trail does not verify, 2 anything else.
 """
 
@@ -41,7 +43,7 @@ RUNTIME_URL_ENV = "DATABASE_URL"
 
 
 def _url(name: str) -> str:
-    value = os.getenv(name)
+    value = os.getenv(name, "").strip()
     if not value:
         raise AuditConfigError(f"{name} is not set")
     return value
@@ -133,7 +135,7 @@ async def _archive(args: argparse.Namespace) -> int:
     key = load_signing_key()
     keyring = load_keyring(args.public_key)
     store = open_store(args.archive_uri)
-    maintenance_url = os.getenv(MAINTENANCE_URL_ENV) or get_migration_database_url()
+    maintenance_url = os.getenv(MAINTENANCE_URL_ENV, "").strip() or get_migration_database_url()
     async with _engine(_url(SIGNER_URL_ENV)) as signer, _engine(maintenance_url) as maintenance:
         if args.month:
             months = [args.month]

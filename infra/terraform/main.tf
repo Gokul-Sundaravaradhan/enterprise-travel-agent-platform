@@ -27,28 +27,19 @@ locals {
   required_apis = [
     "artifactregistry.googleapis.com",
     "cloudresourcemanager.googleapis.com",
+    "cloudscheduler.googleapis.com",
     "iam.googleapis.com",
     "iamcredentials.googleapis.com",
     "run.googleapis.com",
     "secretmanager.googleapis.com",
+    "storage.googleapis.com",
     "sts.googleapis.com",
   ]
 
-  # Secrets exposed to every Cloud Run service as environment variables (env var name => secret ID).
-  # The applications do not read them yet; SP02 (Postgres) and SP03/SP04 (Redis) will.
-  runtime_secrets = merge(
-    var.enable_neon ? { DATABASE_URL = google_secret_manager_secret.database_url[0].secret_id } : {},
-    var.enable_upstash ? { REDIS_URL = google_secret_manager_secret.redis_url[0].secret_id } : {},
-  )
-
-  # One entry per (service, secret) pair so each runtime identity gets access to exactly these secrets.
-  secret_access = {
-    for pair in setproduct(keys(local.services), keys(local.runtime_secrets)) :
-    "${pair[0]}-${pair[1]}" => {
-      service  = pair[0]
-      env_name = pair[1]
-    }
-  }
+  # The services read one JSON bundle: DATABASE_URL (the unprivileged travel_app_rt role), AUDIT_HMAC_PEPPER and
+  # REDIS_URL. Its value is added out of band (docs/runbooks/audit_trail.md). No Neon owner credential reaches a
+  # service, and nothing here sets RUN_MIGRATIONS_ON_START: the services never migrate.
+  runtime_secrets = var.app_secrets_ready ? { APP_SECRETS_JSON = google_secret_manager_secret.app.secret_id } : {}
 }
 
 # -----------------------------------------------------------------------------
@@ -119,7 +110,7 @@ resource "google_artifact_registry_repository" "images" {
 # -----------------------------------------------------------------------------
 # Service accounts (least privilege)
 # -----------------------------------------------------------------------------
-# One runtime identity per Cloud Run service. It can read only the secrets listed in local.runtime_secrets.
+# One runtime identity per Cloud Run service. It can read only the app secret bundle.
 resource "google_service_account" "runtime" {
   for_each = local.services
 
@@ -141,6 +132,8 @@ resource "google_service_account" "deployer" {
 
 # -----------------------------------------------------------------------------
 # Neon Postgres (free tier) -> Secret Manager
+#
+# The connection string is the OWNER's direct one. Only the migration job may read it (migrate.tf).
 # -----------------------------------------------------------------------------
 resource "neon_project" "main" {
   count = var.enable_neon ? 1 : 0
@@ -178,7 +171,7 @@ resource "google_secret_manager_secret_version" "database_url" {
 }
 
 # -----------------------------------------------------------------------------
-# Upstash Redis (free tier) -> Secret Manager
+# Upstash Redis (free tier). Its URL goes into the app secret bundle (output upstash_redis_url).
 # -----------------------------------------------------------------------------
 resource "upstash_redis_database" "main" {
   count          = var.enable_upstash ? 1 : 0
@@ -188,11 +181,12 @@ resource "upstash_redis_database" "main" {
   tls            = true
 }
 
-resource "google_secret_manager_secret" "redis_url" {
-  count = var.enable_upstash ? 1 : 0
-
+# -----------------------------------------------------------------------------
+# App runtime secret bundle
+# -----------------------------------------------------------------------------
+resource "google_secret_manager_secret" "app" {
   project   = var.project_id
-  secret_id = "travel-agent-redis-url"
+  secret_id = "travel-agent-app-secrets"
 
   replication {
     auto {}
@@ -201,21 +195,14 @@ resource "google_secret_manager_secret" "redis_url" {
   depends_on = [google_project_service.apis]
 }
 
-resource "google_secret_manager_secret_version" "redis_url" {
-  count = var.enable_upstash ? 1 : 0
-
-  secret      = google_secret_manager_secret.redis_url[0].id
-  secret_data = "rediss://default:${upstash_redis_database.main[0].password}@${upstash_redis_database.main[0].endpoint}:${upstash_redis_database.main[0].port}"
-}
-
-# Each runtime identity may read exactly the secrets above, and nothing else in Secret Manager.
+# Each runtime identity may read the app bundle, and nothing else in Secret Manager.
 resource "google_secret_manager_secret_iam_member" "runtime_access" {
-  for_each = local.secret_access
+  for_each = local.services
 
   project   = var.project_id
-  secret_id = local.runtime_secrets[each.value.env_name]
+  secret_id = google_secret_manager_secret.app.secret_id
   role      = "roles/secretmanager.secretAccessor"
-  member    = "serviceAccount:${google_service_account.runtime[each.value.service].email}"
+  member    = "serviceAccount:${google_service_account.runtime[each.key].email}"
 }
 
 # -----------------------------------------------------------------------------
@@ -257,7 +244,7 @@ resource "google_cloud_run_v2_service" "api" {
         }
       }
 
-      # Secret-backed environment variables (DATABASE_URL / REDIS_URL), resolved at revision start.
+      # The app secret bundle (APP_SECRETS_JSON), resolved at revision start. Absent until app_secrets_ready.
       dynamic "env" {
         for_each = local.runtime_secrets
 
@@ -305,8 +292,6 @@ resource "google_cloud_run_v2_service" "api" {
   depends_on = [
     google_project_service.apis,
     google_secret_manager_secret_iam_member.runtime_access,
-    google_secret_manager_secret_version.database_url,
-    google_secret_manager_secret_version.redis_url,
   ]
 }
 

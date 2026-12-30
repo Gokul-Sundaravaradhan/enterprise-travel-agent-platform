@@ -9,14 +9,19 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ProgrammingError
 
 from common.db import get_migration_database_url, initialize_database, run_migrations_on_start
+from flight_api.app import app as flight_app
+from hotel_api.app import app as hotel_app
+from identity_api.app import app as identity_app
 from identity_api.database import MIGRATION_LOCK_KEY
 from identity_api.seed import DEMO_USERS, seed_mock_data
-from tests.db_helpers import RUNTIME_PASSWORD, RUNTIME_ROLE, apply_role_scripts, ensure_database, role_url
+from ops.migrate import migrate_all
+from tests.db_helpers import RUNTIME_PASSWORD, RUNTIME_ROLE, apply_role_scripts, ensure_database, fetch_all, role_url
 
 IDENTITY_MIGRATIONS = Path(__file__).resolve().parents[1] / "identity_api" / "migrations"
 
@@ -43,9 +48,9 @@ def test_an_empty_migration_url_counts_as_unset(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("raw", "expected"), [(None, True), ("true", True), ("1", True), ("false", False), ("0", False)]
+    ("raw", "expected"), [(None, False), ("true", True), ("1", True), ("false", False), ("0", False)]
 )
-def test_running_migrations_on_start_defaults_to_true(monkeypatch, raw, expected):
+def test_running_migrations_on_start_defaults_to_false(monkeypatch, raw, expected):
     if raw is None:
         monkeypatch.delenv("RUN_MIGRATIONS_ON_START", raising=False)
     else:
@@ -78,7 +83,7 @@ def test_the_service_migrates_as_the_owner_and_serves_as_the_unprivileged_role(p
     owner_url = fresh_database(postgres_url, "engines_split")
     monkeypatch.setenv("MIGRATION_DATABASE_URL", owner_url)
     monkeypatch.setenv("DATABASE_URL", role_url(owner_url, RUNTIME_ROLE, RUNTIME_PASSWORD))
-    monkeypatch.delenv("RUN_MIGRATIONS_ON_START", raising=False)
+    monkeypatch.setenv("RUN_MIGRATIONS_ON_START", "true")
 
     async def work():
         engine = await initialize()
@@ -109,7 +114,7 @@ def test_without_a_separate_migration_url_one_connection_does_both_jobs(postgres
     owner_url = fresh_database(postgres_url, "engines_single")
     monkeypatch.setenv("DATABASE_URL", owner_url)
     monkeypatch.delenv("MIGRATION_DATABASE_URL", raising=False)
-    monkeypatch.delenv("RUN_MIGRATIONS_ON_START", raising=False)
+    monkeypatch.setenv("RUN_MIGRATIONS_ON_START", "true")
 
     async def work():
         engine = await initialize()
@@ -121,6 +126,34 @@ def test_without_a_separate_migration_url_one_connection_does_both_jobs(postgres
             await engine.dispose()
 
     asyncio.run(work())
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("service_app", [flight_app, hotel_app, identity_app], ids=["flight", "hotel", "identity"])
+def test_booting_a_service_does_not_migrate_by_default(postgres_url, monkeypatch, service_app):
+    url = fresh_database(postgres_url, "engines_boot")
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.delenv("MIGRATION_DATABASE_URL", raising=False)
+    monkeypatch.delenv("RUN_MIGRATIONS_ON_START", raising=False)
+
+    with TestClient(service_app) as client:
+        assert client.get("/ready").status_code == 200
+
+    query = "SELECT count(*) FROM pg_namespace WHERE nspname IN ('flight', 'hotel', 'identity')"
+    assert fetch_all(url, query)[0][0] == 0
+
+
+@pytest.mark.db
+def test_the_migration_job_migrates_every_schema_and_can_run_twice(postgres_url, monkeypatch):
+    url = fresh_database(postgres_url, "engines_job")
+    monkeypatch.delenv("SEED_MOCK_DATA", raising=False)
+
+    asyncio.run(migrate_all(url))
+    asyncio.run(migrate_all(url))
+
+    query = "SELECT count(*) FROM pg_namespace WHERE nspname IN ('audit', 'flight', 'hotel', 'identity')"
+    assert fetch_all(url, query)[0][0] == 4
+    assert fetch_all(url, "SELECT count(*) FROM flight.flights")[0][0] > 0
 
 
 @pytest.mark.db
@@ -146,7 +179,7 @@ def test_seeding_can_be_turned_off_while_migrations_still_run(postgres_url, monk
     owner_url = fresh_database(postgres_url, "engines_noseed")
     monkeypatch.setenv("DATABASE_URL", role_url(owner_url, RUNTIME_ROLE, RUNTIME_PASSWORD))
     monkeypatch.setenv("MIGRATION_DATABASE_URL", owner_url)
-    monkeypatch.delenv("RUN_MIGRATIONS_ON_START", raising=False)
+    monkeypatch.setenv("RUN_MIGRATIONS_ON_START", "true")
 
     async def work():
         engine = await initialize(seed=None)
@@ -164,7 +197,7 @@ def test_a_failed_migration_stops_start_up(postgres_url, monkeypatch):
     owner_url = fresh_database(postgres_url, "engines_failure")
     monkeypatch.setenv("DATABASE_URL", role_url(owner_url, RUNTIME_ROLE, RUNTIME_PASSWORD))
     monkeypatch.setenv("MIGRATION_DATABASE_URL", owner_url)
-    monkeypatch.delenv("RUN_MIGRATIONS_ON_START", raising=False)
+    monkeypatch.setenv("RUN_MIGRATIONS_ON_START", "true")
 
     async def work():
         with pytest.raises(Exception):

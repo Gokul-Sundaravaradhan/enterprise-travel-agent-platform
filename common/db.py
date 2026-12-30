@@ -5,12 +5,12 @@ the guarded migration runner behave identically.
 
 Two connection strings
 ----------------------
-``DATABASE_URL`` is what the service serves requests with. ``MIGRATION_DATABASE_URL`` is optional and is the more
-privileged owner connection used only to migrate and seed. When it is unset (the default, and how every existing test
-runs) both are the same and behavior is unchanged. When it is set, the service migrates with the owner connection,
-disposes it, and serves with the unprivileged runtime role, which is what makes the append-only audit trail
-enforceable (see docs/06_AGENT_AUDIT_TRAIL_AND_ACCOUNTABILITY.md). ``RUN_MIGRATIONS_ON_START=false`` skips migration and
-seeding entirely, for environments where a separate job migrates and the service never holds owner credentials.
+``DATABASE_URL`` is what the service serves requests with. A starting service does **not** migrate or seed: deployed
+services connect as the unprivileged ``travel_app_rt`` role and a separate job migrates (``python -m ops.migrate``), so
+the service never holds owner credentials (see docs/06_AGENT_AUDIT_TRAIL_AND_ACCOUNTABILITY.md).
+
+Local development and tests opt in with ``RUN_MIGRATIONS_ON_START=true``. ``MIGRATION_DATABASE_URL`` is then the
+optional owner connection used only to migrate and seed; unset, one connection does both jobs.
 """
 
 import asyncio
@@ -26,8 +26,10 @@ from sqlalchemy import text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
-# Local development default: the Postgres service from docker-compose.yml. In Cloud Run the DATABASE_URL secret
-# (the Neon connection string injected by Terraform) always overrides it.
+from common.secrets_bundle import APP_BUNDLE_ENV, load_secret_bundle
+
+# Local development default: the Postgres service from docker-compose.yml. In Cloud Run the app secret bundle
+# (APP_SECRETS_JSON, loaded by initialize_database) supplies DATABASE_URL.
 DEFAULT_DATABASE_URL = "postgresql://travel:travel_dev_password@127.0.0.1:5432/travel_agent"
 
 # Largest value a Postgres BIGINT can hold. IDs above it cannot exist, so looking one up is a plain 404.
@@ -65,8 +67,8 @@ def env_flag(name: str, default: bool) -> bool:
 
 
 def run_migrations_on_start() -> bool:
-    """Whether a starting service migrates and seeds its schema itself (RUN_MIGRATIONS_ON_START, default true)."""
-    return env_flag("RUN_MIGRATIONS_ON_START", default=True)
+    """Whether a starting service migrates and seeds its schema itself (RUN_MIGRATIONS_ON_START, default false)."""
+    return env_flag("RUN_MIGRATIONS_ON_START", default=False)
 
 
 def _env_int(name: str, default: int) -> int:
@@ -170,9 +172,9 @@ async def initialize_database(
     lock_key: int,
     seed: Optional[SeedFunction] = None,
 ) -> AsyncEngine:
-    """Migrate and seed according to the environment, then return the engine the service serves requests with.
+    """Load the app secret bundle, migrate and seed if enabled, then return the engine the service serves with.
 
-    - ``RUN_MIGRATIONS_ON_START=false``: nothing is migrated or seeded; only the runtime engine is built.
+    - ``RUN_MIGRATIONS_ON_START`` unset or false: nothing is migrated or seeded; only the runtime engine is built.
     - ``MIGRATION_DATABASE_URL`` unset or equal to ``DATABASE_URL``: one engine does both jobs (the original
       behavior).
     - Otherwise: a short-lived owner engine migrates and seeds and is disposed straight away, and the returned
@@ -180,6 +182,7 @@ async def initialize_database(
 
     On any failure every engine is disposed and the exception propagates, so the service refuses to start.
     """
+    load_secret_bundle(APP_BUNDLE_ENV)
     runtime_url = get_database_url()
     migration_url = get_migration_database_url()
     runtime_engine = build_engine(runtime_url)

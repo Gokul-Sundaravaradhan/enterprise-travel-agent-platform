@@ -140,3 +140,59 @@ variable "upstash_primary_region" {
   type        = string
   default     = "us-east-1"
 }
+
+# -----------------------------------------------------------------------------
+# Agent audit trail
+# -----------------------------------------------------------------------------
+variable "audit_hot_days" {
+  description = "Days of audit events kept in Postgres. Only months that ended before this window are archived."
+  type        = number
+  default     = 30
+}
+
+variable "audit_retention_months" {
+  description = "Months each archived object is retained (counted as 31 days each) before the lifecycle rule deletes it."
+  type        = number
+  default     = 12
+}
+
+variable "audit_archive_region" {
+  description = "Region of the audit archive bucket. Limited to the Cloud Storage always-free US regions."
+  type        = string
+  default     = "us-central1"
+
+  validation {
+    condition     = contains(["us-central1", "us-east1", "us-west1"], var.audit_archive_region)
+    error_message = "audit_archive_region must be us-central1, us-east1 or us-west1."
+  }
+}
+
+variable "audit_archive_lock_retention" {
+  description = "Lock the archive retention policy. IRREVERSIBLE: the bucket cannot be deleted until every object has passed retention."
+  type        = bool
+  default     = false
+}
+
+variable "audit_signing_enabled" {
+  description = "Create the signer and archiver jobs and their schedules. Enable only after the job secrets have versions."
+  type        = bool
+  default     = false
+}
+
+variable "ops_image" {
+  description = "Image built from ops/Dockerfile, run by the migration and audit jobs. The migration job is created once this is set."
+  type        = string
+  default     = ""
+}
+
+variable "app_secrets_ready" {
+  description = "Give the services APP_SECRETS_JSON. Set true only once the app secret bundle has a version and images that can read it are deployed. While false, a full apply leaves the services with no database URL."
+  type        = bool
+  default     = false
+}
+
+variable "audit_signing_key_version" {
+  description = "Signing key secret version the jobs read. Pin it so a rotated key is used only after its public key is deployed."
+  type        = string
+  default     = "latest"
+}
