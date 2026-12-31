@@ -4,7 +4,7 @@
 | ------------- | -------------------------------------------------------------------------------------------------------- |
 | Epic          | SP00 — Platform, DX & Repo Standardization                                                               |
 | PR            | Single PR (chore)                                                                                        |
-| Branch        | `chore/sp00-cd-db-migrate`                                                                               |
+| Branch        | `chore/sp00-t09-cd-db-migrate-and-registry-cleanup`                                                      |
 | Target branch | `productionize`                                                                                          |
 | Status        | **Implemented in the repository; not yet validated, applied or run**                                     |
 | Depends on    | SP00 TASK-0.7 (`ops` image, `db-migrate` job, role split), SP01 TASK-1.4 (Terraform, WIF), TASK-1.5 (CD) |
