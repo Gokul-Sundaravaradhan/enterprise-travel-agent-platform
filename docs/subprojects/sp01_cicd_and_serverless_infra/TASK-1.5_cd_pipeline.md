@@ -9,6 +9,8 @@
 | Depends on    | TASK-1.4 (registry, services, WIF, deployer account), TASK-1.2 (Dockerfiles), TASK-1.1 (CI) |
 | Parent docs   | [`EPIC_PRD.md`](EPIC_PRD.md), [`00_MASTER_PRD.md`](../../00_MASTER_PRD.md)                  |
 
+> **Updated by [TASK-0.9](../sp00_platform_and_dx/TASK-0.9_cd_db_migrate_and_registry_cleanup.md):** CD now also builds the `ops` image and runs database migrations before deploying, and the registry keeps 2 versions per image instead of 10.
+
 ---
 
 ## 1. Objective

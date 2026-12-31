@@ -81,8 +81,9 @@ resource "google_artifact_registry_repository" "images" {
   format        = "DOCKER"
   description   = "Container images for the Enterprise Travel Agent Platform."
 
-  # Stay inside the free storage tier: keep the 10 newest versions of each image (so a rollback always
-  # has an image to return to) and delete anything older than 30 days.
+  # Stay inside the free storage tier (0.5 GiB-month): keep the 2 newest versions of each image for rollback and delete
+  # anything else older than 1 day. KEEP wins over DELETE. The audit jobs are not updated by CD, so their pinned image
+  # is kept by its audit-<sha> tag (TASK-0.9).
   cleanup_policy_dry_run = false
 
   cleanup_policies {
@@ -90,7 +91,18 @@ resource "google_artifact_registry_repository" "images" {
     action = "KEEP"
 
     most_recent_versions {
-      keep_count = 10
+      keep_count = 2
+    }
+  }
+
+  cleanup_policies {
+    id     = "keep-pinned-audit-job-image"
+    action = "KEEP"
+
+    condition {
+      tag_state             = "TAGGED"
+      tag_prefixes          = ["audit-"]
+      package_name_prefixes = ["ops"]
     }
   }
 
@@ -100,7 +112,7 @@ resource "google_artifact_registry_repository" "images" {
 
     condition {
       tag_state  = "ANY"
-      older_than = "2592000s"
+      older_than = "86400s"
     }
   }
 

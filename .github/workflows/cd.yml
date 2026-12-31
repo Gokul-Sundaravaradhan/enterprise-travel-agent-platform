@@ -1,6 +1,8 @@
 name: CD
 
-# Builds both API images, deploys them to Cloud Run, verifies /ready (the service can reach its database), and rolls traffic back on failure.
+# Builds the API and ops images, runs the database migrations, deploys the APIs to Cloud Run, verifies /ready (the service
+# can reach its database), and rolls traffic back on failure. A rollback does not undo migrations, so they must stay
+# compatible with the serving revision. See docs/subprojects/sp00_platform_and_dx/TASK-0.9_cd_db_migrate_and_registry_cleanup.md.
 # Infrastructure (Terraform) is applied manually; see docs/subprojects/sp01_cicd_and_serverless_infra/TASK-1.4_terraform_iac.md.
 on:
   push:
@@ -32,7 +34,7 @@ env:
 
 jobs:
   deploy:
-    name: Build, Deploy & Verify
+    name: Build, Migrate, Deploy & Verify
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Optional protection: add required reviewers to the "production" environment in the repository settings.
@@ -73,16 +75,64 @@ jobs:
       - name: Configure Docker for Artifact Registry
         run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
 
-      # Images are tagged with the commit SHA only, so every revision maps to exactly one commit.
-      - name: Build and push images
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # Images are tagged with the commit SHA only, so every revision maps to exactly one commit. One builder builds all
+      # three, so their identical dependency layers are stored once. Attestations are off so that one push is one
+      # registry version, which the cleanup policy counts. Each image has its own cache scope so they do not overwrite
+      # each other, and no build record is uploaded (it would use artifact storage).
+      - name: Build and push flight-api
+        uses: docker/build-push-action@v7
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+        with:
+          context: .
+          file: flight_api/Dockerfile
+          push: true
+          tags: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.GCP_ARTIFACT_REPO }}/flight-api:${{ env.IMAGE_TAG }}
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=flight-api
+          cache-to: type=gha,mode=max,scope=flight-api,ignore-error=true
+
+      - name: Build and push hotel-api
+        uses: docker/build-push-action@v7
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+        with:
+          context: .
+          file: hotel_api/Dockerfile
+          push: true
+          tags: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.GCP_ARTIFACT_REPO }}/hotel-api:${{ env.IMAGE_TAG }}
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=hotel-api
+          cache-to: type=gha,mode=max,scope=hotel-api,ignore-error=true
+
+      - name: Build and push ops
+        uses: docker/build-push-action@v7
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+        with:
+          context: .
+          file: ops/Dockerfile
+          push: true
+          tags: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.GCP_ARTIFACT_REPO }}/ops:${{ env.IMAGE_TAG }}
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=ops
+          cache-to: type=gha,mode=max,scope=ops,ignore-error=true
+
+      # Must stay before the API deploys: a failure here ends the run with both services untouched. The audit jobs are
+      # deliberately not updated: the deployer has no access to them.
+      - name: Run database migrations
         run: |
-          registry="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${GCP_ARTIFACT_REPO}"
-          for module in flight_api hotel_api; do
-            image="${registry}/${module//_/-}:${IMAGE_TAG}"
-            echo "Building ${image}"
-            docker build -f "${module}/Dockerfile" -t "${image}" .
-            docker push "${image}"
-          done
+          image="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${GCP_ARTIFACT_REPO}/ops:${IMAGE_TAG}"
+          gcloud run jobs update db-migrate --image "${image}" \
+            --project "${GCP_PROJECT_ID}" --region "${GCP_REGION}" --quiet
+          gcloud run jobs execute db-migrate --wait \
+            --project "${GCP_PROJECT_ID}" --region "${GCP_REGION}" --quiet
 
       # Remember which revision serves traffic now so a failed deploy can be undone.
       - name: Record previous revisions

@@ -117,13 +117,14 @@ The two REST APIs deploy to **GCP Cloud Run**. Infrastructure is defined in `inf
 ```text
 merge to productionize
   -> GitHub Actions authenticates to GCP via Workload Identity Federation (no JSON keys)
-  -> build + push flight-api / hotel-api images to Artifact Registry, tagged with the commit SHA
+  -> build + push flight-api / hotel-api / ops images to Artifact Registry, tagged with the commit SHA
+  -> run the db-migrate job with the new ops image (a failure stops the deploy)
   -> deploy to Cloud Run
   -> poll /ready on both services (post-deploy gate: the service is up and can reach its database)
   -> on failure: roll BOTH services back to the previous revisions automatically
 ```
 
-**What Terraform provisions:** Artifact Registry, two Cloud Run services (scale-to-zero, capped at 2 instances), Secret Manager secrets, least-privilege service accounts, Workload Identity Federation limited to this repository's `productionize` branch, a Neon Postgres project and an Upstash Redis database (free tiers). The services read `DATABASE_URL` (the unprivileged `travel_app_rt` role) and `REDIS_URL` from one JSON secret. CD does not run schema migrations; a Cloud Run job does. See the [audit trail runbook](docs/runbooks/audit_trail.md), section 2, for the role bootstrap, the secret bundles and the cutover.
+**What Terraform provisions:** Artifact Registry, two Cloud Run services (scale-to-zero, capped at 2 instances), Secret Manager secrets, least-privilege service accounts, Workload Identity Federation limited to this repository's `productionize` branch, a Neon Postgres project and an Upstash Redis database (free tiers). The services read `DATABASE_URL` (the unprivileged `travel_app_rt` role) and `REDIS_URL` from one JSON secret. CD runs schema migrations (a Cloud Run job) before it deploys the APIs; see [TASK-0.9](docs/subprojects/sp00_platform_and_dx/TASK-0.9_cd_db_migrate_and_registry_cleanup.md). See the [audit trail runbook](docs/runbooks/audit_trail.md), section 2, for the role bootstrap, the secret bundles and the cutover.
 
 **One-time setup** (you need a GCP project with billing enabled, plus Neon and Upstash accounts; see [TASK-1.4](docs/subprojects/sp01_cicd_and_serverless_infra/TASK-1.4_terraform_iac.md) for details):
 

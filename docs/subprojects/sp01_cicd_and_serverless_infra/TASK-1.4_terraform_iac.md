@@ -13,6 +13,8 @@
 
 ## 1. Objective
 
+> **Updated by [TASK-0.9](../sp00_platform_and_dx/TASK-0.9_cd_db_migrate_and_registry_cleanup.md):** the registry now keeps 2 versions per image (deleting others after 1 day), and the deployer may also update and run the `db-migrate` job.
+
 Describe the cloud environment as code so it can be reviewed, reproduced and destroyed. One `terraform apply` provisions everything the CD pipeline ([TASK-1.5](TASK-1.5_cd_pipeline.md)) needs to ship the two REST APIs to GCP Cloud Run: an image registry, the services themselves, secrets, least-privilege identities, and keyless authentication for GitHub Actions. It also provisions the managed Postgres (Neon) and Redis (Upstash) that SP02–SP05 will use, and wires their connection strings into the services through Secret Manager so no credential is ever committed or baked into an image.
 
 ## 2. Scope

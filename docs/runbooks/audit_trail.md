@@ -191,7 +191,19 @@ A signed checkpoint, an export and a detach cannot be seen live until events exi
 
 ### Later schema changes
 
-CD does **not** migrate. Before merging a change that needs a migration: build and push a new ops image, set `ops_image`, apply, and execute `db-migrate`. Migrations must stay compatible with the running revision.
+CD migrates: every deploy builds the ops image, points `db-migrate` at it and runs it before the APIs deploy ([TASK-0.9](../subprojects/sp00_platform_and_dx/TASK-0.9_cd_db_migrate_and_registry_cleanup.md)). Migrations must stay compatible with the running revision, because a rollback does not undo them.
+
+### Pinning the audit jobs' image
+
+CD does **not** update `audit-signer` or `audit-archiver`, and registry cleanup deletes old images. Do this before the first apply of the cleanup policy, and after any change to `common/audit/`, the audit schema or `security/*.pem`. `$TAG` is an ops image tag already in the registry (a commit SHA).
+
+```powershell
+gcloud artifacts docker tags add "$REPO/ops:$TAG" "$REPO/ops:audit-$TAG"
+$DIGEST = gcloud artifacts docker images describe "$REPO/ops:$TAG" --format="value(image_summary.digest)"
+"ops_image = `"$REPO/ops@$DIGEST`""   # put this line in terraform.tfvars, then plan and apply
+```
+
+After the jobs use the new digest, remove superseded `audit-` tags (`gcloud artifacts docker tags delete "$REPO/ops:audit-<old>"`) so cleanup can reclaim them.
 
 ## 3. Free tier: active secret versions
 
@@ -216,7 +228,7 @@ New service instances read `latest`. To pick up a changed bundle at once, deploy
    ```
 
 3. Commit `security/audit-<key_id>.pem` through a pull request. Record the key ID and its secret version number there. **Keep every old public key.**
-4. Build and push an ops image containing the new PEM (section 2.3) and set `ops_image`.
+4. Build and push an ops image containing the new PEM (section 2.3, or the one CD built for the merge commit), then pin it (section 2, "Pinning the audit jobs' image").
 5. Set `audit_signing_key_version` to the new version number, apply, and run the signer:
 
    ```powershell

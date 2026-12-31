@@ -180,7 +180,7 @@ variable "audit_signing_enabled" {
 }
 
 variable "ops_image" {
-  description = "Image built from ops/Dockerfile, run by the migration and audit jobs. The migration job is created once this is set."
+  description = "Image built from ops/Dockerfile, run by the audit jobs. Pin it by digest and tag it audit-<sha> so cleanup keeps it. It also seeds a new migration job, whose image CD owns afterwards."
   type        = string
   default     = ""
 }
