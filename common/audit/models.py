@@ -65,7 +65,9 @@ SAFE_ARGUMENT_FIELDS: dict[str, frozenset] = {
     "flight.book_flight": frozenset({"flight_id", "seats"}),
     "hotel.search_hotels": frozenset({"city", "check_in_date"}),
     "hotel.get_hotel": frozenset({"hotel_id"}),
-    "hotel.book_hotel": frozenset({"hotel_id", "rooms"}),
+    "hotel.book_hotel": frozenset({"offer_id", "rooms"}),
+    "flight.cancel_booking": frozenset({"booking_id"}),
+    "hotel.cancel_booking": frozenset({"booking_id"}),
 }
 
 # Fields that may appear in a before and after state delta, per table. Inventory counts, status and tier only;
@@ -73,10 +75,17 @@ SAFE_ARGUMENT_FIELDS: dict[str, frozenset] = {
 STATE_DELTA_FIELDS: dict[str, frozenset] = {
     "flight.flights": frozenset({"seats_available", "price"}),
     "hotel.hotel_offers": frozenset({"rooms_available", "price_per_night"}),
-    "booking.bookings": frozenset({"status", "quantity", "price"}),
+    "flight.bookings": frozenset({"status", "flight_id", "quantity", "unit_price", "total_price"}),
+    "hotel.bookings": frozenset({"status", "offer_id", "quantity", "unit_price", "total_price"}),
     "booking.approvals": frozenset({"status"}),
     "identity.users": frozenset({"role_tier", "status"}),
     "memory.preferences": frozenset({"key", "version"}),
+}
+
+# A two-entry state delta is one booking and the inventory it draws on, in that order.
+BOOKING_INVENTORY_TABLES: dict[str, str] = {
+    "flight.bookings": "flight.flights",
+    "hotel.bookings": "hotel.hotel_offers",
 }
 
 _LONG_DIGIT_RUN = re.compile(r"[0-9]{9,}")
@@ -360,7 +369,8 @@ class AuditEvent(_Strict):
     approval: Optional[Approval] = None
     action: Optional[Action] = None
     result: Optional[Result] = None
-    state_delta: Optional[StateDelta] = None
+    # One object (the original shape) or a [booking, inventory] pair.
+    state_delta: Optional[Union[StateDelta, Annotated[list[StateDelta], Field(min_length=2, max_length=2)]]] = None
     correlation: Correlation
 
     # -- derived properties -------------------------------------------------
@@ -426,18 +436,25 @@ class AuditEvent(_Strict):
 
     @model_validator(mode="after")
     def _state_delta_is_allow_listed_and_consistent(self) -> "AuditEvent":
-        delta = self.state_delta
-        if delta is None:
+        if self.state_delta is None:
             return self
-        allowed = STATE_DELTA_FIELDS.get(delta.table)
-        if allowed is None:
-            raise ValueError(f"state deltas are not allowed for table {delta.table}")
-        fields = set(delta.before) | set(delta.after)
-        if not fields <= allowed:
-            raise ValueError(f"fields {sorted(fields - allowed)} are not allowed in a state delta for {delta.table}")
-        actually_changed = sorted(name for name in fields if delta.before.get(name) != delta.after.get(name))
-        if sorted(delta.changed) != actually_changed:
-            raise ValueError("changed must list exactly the fields whose before and after values differ")
+        if isinstance(self.state_delta, list):
+            booking, inventory = self.state_delta
+            if BOOKING_INVENTORY_TABLES.get(booking.table) != inventory.table:
+                raise ValueError("a two-entry state delta is a booking table followed by its inventory table")
+            deltas = self.state_delta
+        else:
+            deltas = [self.state_delta]
+        for delta in deltas:
+            allowed = STATE_DELTA_FIELDS.get(delta.table)
+            if allowed is None:
+                raise ValueError(f"state deltas are not allowed for table {delta.table}")
+            fields = set(delta.before) | set(delta.after)
+            if not fields <= allowed:
+                raise ValueError(f"fields {sorted(fields - allowed)} are not allowed for {delta.table}")
+            actually_changed = sorted(name for name in fields if delta.before.get(name) != delta.after.get(name))
+            if sorted(delta.changed) != actually_changed:
+                raise ValueError("changed must list exactly the fields whose before and after values differ")
         return self
 
     @model_validator(mode="after")
@@ -461,7 +478,9 @@ class AuditEvent(_Strict):
         }
         for name in SECTION_NAMES:
             section = getattr(self, name)
-            if section is not None:
+            if isinstance(section, list):
+                record[name] = [item.model_dump(mode="json", exclude_none=True) for item in section]
+            elif section is not None:
                 record[name] = section.model_dump(mode="json", exclude_none=True)
         return record
 

@@ -17,7 +17,9 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    Uuid,
     select,
+    text,
 )
 from sqlalchemy.sql import Select
 
@@ -86,6 +88,33 @@ flights = Table(
     CheckConstraint("price >= 0", name="ck_flights_price_non_negative"),
     CheckConstraint("seats_available >= 0", name="ck_flights_seats_non_negative"),
     Index("ix_flights_route_departure", "origin_code", "destination_code", "departure_time"),
+)
+
+
+bookings = Table(
+    "bookings",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column(
+        "flight_id",
+        BigInteger,
+        ForeignKey("flight.flights.id", name="fk_bookings_flight_id", ondelete="RESTRICT"),
+        nullable=False,
+    ),
+    Column("quantity", Integer, nullable=False),
+    Column("unit_price", Integer, nullable=False),
+    Column("total_price", Integer, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("user_id", Uuid, nullable=True),
+    Column("tenant_id", Uuid, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
+    Column("cancelled_at", DateTime(timezone=True), nullable=True),
+    CheckConstraint("quantity > 0", name="ck_bookings_quantity_positive"),
+    CheckConstraint("unit_price >= 0 AND total_price >= 0", name="ck_bookings_prices_non_negative"),
+    CheckConstraint("status IN ('confirmed', 'cancelled')", name="ck_bookings_status"),
+    CheckConstraint("(status = 'cancelled') = (cancelled_at IS NOT NULL)", name="ck_bookings_cancelled_at"),
+    CheckConstraint("(user_id IS NULL) = (tenant_id IS NULL)", name="ck_bookings_owner"),
+    Index("ix_bookings_flight_id", "flight_id"),
 )
 
 

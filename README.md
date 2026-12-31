@@ -163,6 +163,17 @@ $env:RUN_MIGRATIONS_ON_START="true"
 
 The APIs read `DATABASE_URL` and default to this Compose database (`postgresql://travel:travel_dev_password@127.0.0.1:5432/travel_agent`), so no configuration is needed locally. See `.env.example` for the other settings.
 
+### Bookings (local only)
+
+`POST /bookings` and `POST /bookings/{booking_id}/cancel` exist on both APIs and return `503` unless `BOOKINGS_ENABLED=true`. Keep them off in any deployment until SP03 adds authentication. Every booking writes an audit event in the same transaction, so the database also needs the audit roles and schema. Compose does this for you. When running uvicorn yourself, run this once, then set the variables in each API terminal:
+
+```powershell
+Get-Content scripts/db/audit_roles.sql -Raw | docker compose exec -T postgres psql -U travel -d travel_agent -v ON_ERROR_STOP=1
+python -m ops.migrate
+$env:BOOKINGS_ENABLED="true"
+$env:AUDIT_ALLOW_DEV_KEYS="true"
+```
+
 ### 1. Start the Microservices
 
 Terminal 1: Start the Flight API

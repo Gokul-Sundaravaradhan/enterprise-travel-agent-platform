@@ -82,11 +82,22 @@ jobs:
       - name: Lint with ruff
         run: ruff check .
 
+      # The audit schema needs its roles first and is migrated only by ops.migrate, never by a starting service.
+      # Without it every booking fails closed.
+      - name: Bootstrap audit roles and migrate every schema
+        run: |
+          psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -f scripts/db/audit_roles.sql
+          python -m ops.migrate
+
       # The MCP servers call the REST APIs over HTTP, so the integration tests need real API
       # processes (TestClient cannot serve network requests). The test fixture detects that the
       # APIs are already ready on ports 8000/8001 and reuses them instead of starting its own.
       # Each API migrates and seeds the Postgres service container (DATABASE_URL) before it listens.
       - name: Start flight_api (8000) and hotel_api (8001)
+        env:
+          # Set on this step only, so tests of the defaults are not affected. Throwaway audit pepper.
+          BOOKINGS_ENABLED: "true"
+          AUDIT_ALLOW_DEV_KEYS: "true"
         run: |
           nohup uvicorn flight_api.app:app --port 8000 > flight_api.log 2>&1 &
           nohup uvicorn hotel_api.app:app --port 8001 > hotel_api.log 2>&1 &

@@ -12,6 +12,7 @@ from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from common.db import MAX_BIGINT, check_ready, env_flag, get_connection, initialize_database
+from hotel_api.bookings import router as booking_router
 from hotel_api.database import MIGRATION_LOCK_KEY, hotel_offers, hotels, offer_select
 from hotel_api.seed import seed_mock_data
 
@@ -40,6 +41,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 
 app = FastAPI(title="Hotel Search API", version="1.0.0", lifespan=lifespan)
+app.include_router(booking_router)
 
 
 @app.get("/health")
