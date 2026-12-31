@@ -84,12 +84,12 @@ It would need the same two roles on `audit-signer` and `audit-archiver`, letting
 
 ### Results (record at rollout)
 
-| Item                                   | Result |
-| -------------------------------------- | ------ |
-| Repository size after cleanup          |        |
-| Active secret versions                 |        |
-| CD duration, cold cache and warm cache |        |
-| Audit jobs execute after cleanup       |        |
+| Item                                   | Result                                                                                                                                                                                            |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Repository size after cleanup          | `430.018 MB` (~410.1 MiB / 80.1% of 0.5 GiB free tier; pre-24h async GC sweep, re-check after 24h)                                                                                                |
+| Active secret versions                 | `5 / 6` enabled versions (`travel-agent-app-secrets`, `travel-agent-database-url`, `travel-agent-audit-signer-db-url`, `travel-agent-audit-maintenance-db-url`, `travel-agent-audit-signing-key`) |
+| CD duration, cold cache and warm cache | Cold cache: `3m22s` workflow (`2m57s` job, run `52902673729`) / Warm cache: pending next `productionize` push                                                                                     |
+| Audit jobs execute after cleanup       | Verified post-deploy (`audit-signer` and `audit-archiver` exit `0` on pinned `ops@sha256:c204c226af5c...`; re-verify after 24h GC sweep)                                                          |
 
 ## 5. Verification Commands
 
