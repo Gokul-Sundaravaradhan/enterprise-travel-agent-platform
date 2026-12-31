@@ -11,10 +11,12 @@ pytestmark = pytest.mark.db
 
 # service folder -> (Postgres schema, tables it owns)
 SERVICES = {
-    "flight_api": ("flight", {"airlines", "airports", "flights"}),
-    "hotel_api": ("hotel", {"hotels", "hotel_offers"}),
+    "flight_api": ("flight", {"airlines", "airports", "flights", "bookings"}),
+    "hotel_api": ("hotel", {"hotels", "hotel_offers", "bookings"}),
     "identity_api": ("identity", {"tenants", "role_tiers", "users"}),
 }
+
+HEADS = {"flight_api": "0002", "hotel_api": "0002", "identity_api": "0001"}
 
 
 def tables_in(database_url: str, schema: str) -> set[str]:
@@ -33,7 +35,9 @@ def test_upgrade_creates_each_services_schema_tables_and_own_version_history(mig
         assert tables <= present
         # The version table lives in the service's own schema, so the histories never interfere.
         assert "alembic_version" in present
-        assert fetch_all(migrations_database_url, f"SELECT version_num FROM {schema}.alembic_version") == [("0001",)]
+        assert fetch_all(migrations_database_url, f"SELECT version_num FROM {schema}.alembic_version") == [
+            (HEADS[service],)
+        ]
 
 
 def test_upgrade_is_idempotent(migrations_database_url):
@@ -46,10 +50,11 @@ def test_services_do_not_create_tables_in_each_others_schemas(migrations_databas
     for service in SERVICES:
         run_alembic(service, migrations_database_url, "upgrade", "head")
 
+    # Two services may own a table of the same name (bookings), each in its own schema.
     for owner, (_owner_schema, owner_tables) in SERVICES.items():
-        for other, (other_schema, _other_tables) in SERVICES.items():
+        for other, (other_schema, other_tables) in SERVICES.items():
             if owner != other:
-                assert not (owner_tables & tables_in(migrations_database_url, other_schema)), (
+                assert not ((owner_tables - other_tables) & tables_in(migrations_database_url, other_schema)), (
                     f"{owner} tables found in the {other_schema} schema"
                 )
 

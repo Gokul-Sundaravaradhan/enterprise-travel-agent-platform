@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from common.db import MAX_BIGINT, check_ready, env_flag, get_connection, initialize_database
+from flight_api.bookings import router as booking_router
 from flight_api.database import MIGRATION_LOCK_KEY, flight_select, flights
 from flight_api.seed import seed_mock_data
 
@@ -40,6 +41,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 
 app = FastAPI(title="Flight Search API", version="1.0.0", lifespan=lifespan)
+app.include_router(booking_router)
 
 
 @app.get("/health")
