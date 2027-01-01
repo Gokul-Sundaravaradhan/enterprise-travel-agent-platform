@@ -1,6 +1,6 @@
 # EPIC SP00 — Platform, DX & Repo Standardization
 
-**Status:** Continuous track (no end date) — TASK-0.1, TASK-0.2, and TASK-0.7 complete; TASK-0.3 to TASK-0.6 and TASK-0.8 fully specified (implementation deferred)
+**Status:** Continuous track (no end date) — TASK-0.1, TASK-0.2, TASK-0.7, and TASK-0.9 complete; TASK-0.3 to TASK-0.6 and TASK-0.8 fully specified (implementation deferred)
 **Depends on:** none
 **Master PRD:** [`../../00_MASTER_PRD.md`](../../00_MASTER_PRD.md)
 

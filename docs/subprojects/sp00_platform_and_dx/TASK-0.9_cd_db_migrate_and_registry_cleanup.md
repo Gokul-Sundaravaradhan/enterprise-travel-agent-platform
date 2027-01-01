@@ -6,7 +6,7 @@
 | PR            | Single PR (chore)                                                                                        |
 | Branch        | `chore/sp00-t09-cd-db-migrate-and-registry-cleanup`                                                      |
 | Target branch | `productionize`                                                                                          |
-| Status        | **Implemented in the repository; not yet validated, applied or run**                                     |
+| Status        | **Complete (applied, validated, and verified in production)**                                            |
 | Depends on    | SP00 TASK-0.7 (`ops` image, `db-migrate` job, role split), SP01 TASK-1.4 (Terraform, WIF), TASK-1.5 (CD) |
 | Related       | [`audit trail runbook`](../../runbooks/audit_trail.md), [`EPIC_PRD.md`](EPIC_PRD.md)                     |
 
@@ -82,14 +82,15 @@ It would need the same two roles on `audit-signer` and `audit-archiver`, letting
 | AC9  | The audit jobs still execute after cleanup has run.                                                                          |
 | AC10 | No new secret or secret version; repository size stays under 0.5 GiB (measured and recorded below).                          |
 
-### Results (record at rollout)
+## Results (recorded at rollout)
 
-| Item                                   | Result |
-| -------------------------------------- | ------ |
-| Repository size after cleanup          |        |
-| Active secret versions                 |        |
-| CD duration, cold cache and warm cache |        |
-| Audit jobs execute after cleanup       |        |
+| Check                                             | Result                    | Notes                                                                                                                                                                                                                                            |
+| :------------------------------------------------ | :------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Cold-cache CD run (`52902673729`, `5e86e05`)**  | 3m 22s total (2m 57s job) | Baseline TASK-0.9 rollout (no-op `db-migrate`).                                                                                                                                                                                                  |
+| **Warm-cache CD run (`53102023618`, `dd94d59`)**  | 3m 29s total (3m 12s job) | Full `type=gha` cache hits on all 3 images (`flight-api` 12s, `hotel-api` 3s, `ops` layers `#7-#12 CACHED`). Remaining time is fixed Cloud Run control-plane overhead plus executing Alembic `0002` and `0003`.                                  |
+| **Migration ordering (`db-migrate-pc9ms`)**       | Passed                    | `db-migrate-pc9ms` completed at `2027-01-01T06:43:46Z`, before `flight-api-dd94d59-20-1` (`06:43:51Z`) and `hotel-api-dd94d59-20-1` (`06:44:07Z`) were created.                                                                                  |
+| **Pinned audit jobs**                             | Passed                    | `audit-signer` and `audit-archiver` remained pinned to `@sha256:c204c226af5c...` (`audit-8dabb5d`) across CD deploys.                                                                                                                            |
+| **Artifact Registry storage (24h+ post-rollout)** | **259.2 MB**              | Well below the 0.5 GiB (512 MiB) free tier. Pre-`b3d5d600` images pruned cleanly; 5 digests per package (`dd94d59` and `5e86e05` single-manifest builds, plus `b3d5d600` awaiting next daily sweep on APIs and pinned `audit-8dabb5d` on `ops`). |
 
 ## 5. Verification Commands
 
