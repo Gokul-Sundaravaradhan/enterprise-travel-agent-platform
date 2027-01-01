@@ -6,7 +6,7 @@
 | PR            | Single PR (chore)                                                                                        |
 | Branch        | `chore/sp00-t09-cd-db-migrate-and-registry-cleanup`                                                      |
 | Target branch | `productionize`                                                                                          |
-| Status        | **Implemented in the repository; not yet validated, applied or run**                                     |
+| Status        | **Complete (applied, validated, and verified in production)**                                            |
 | Depends on    | SP00 TASK-0.7 (`ops` image, `db-migrate` job, role split), SP01 TASK-1.4 (Terraform, WIF), TASK-1.5 (CD) |
 | Related       | [`audit trail runbook`](../../runbooks/audit_trail.md), [`EPIC_PRD.md`](EPIC_PRD.md)                     |
 
