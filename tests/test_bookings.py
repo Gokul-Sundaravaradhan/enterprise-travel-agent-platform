@@ -1,4 +1,4 @@
-"""Booking and cancellation on both services, against real PostgreSQL (TASK-2.3).
+"""Booking, cancellation and idempotency on both services, against real PostgreSQL (TASK-2.3 and TASK-2.4).
 
 The services connect as the unprivileged ``travel_app_rt`` role to a database of their own, so inventory changes
 here never affect the other tests. Concurrency tests run two separate uvicorn processes, like two Cloud Run instances.
@@ -6,11 +6,13 @@ here never affect the other tests. Concurrency tests run two separate uvicorn pr
 
 import asyncio
 import json
+import logging
 import os
 import socket
 import subprocess
 import sys
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -23,11 +25,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.exc import IntegrityError, ProgrammingError
 
 from common.audit.emitter import AuditEmitter
 from common.audit.keys import KeyRing
 from common.audit.verify import verify_database
+from common.booking.api import CANCEL_OPERATION, CREATE_OPERATION
+from common.booking.idempotency import hash_key
 from common.db import build_engine
 from flight_api.app import app as flight_app
 from hotel_api.app import app as hotel_app
@@ -119,19 +123,32 @@ async def with_client(app: FastAPI, work):
             return await work(client)
 
 
-def post(case: Case, path: str, body: Any = None) -> httpx.Response:
+def new_key() -> str:
+    return uuid.uuid4().hex
+
+
+def key_header(key: str | None = None) -> dict[str, str]:
+    return {"Idempotency-Key": key or new_key()}
+
+
+def send(case: Case, path: str, body: Any, headers) -> httpx.Response:
     async def work(client):
-        return await client.post(path, json=body)
+        return await client.post(path, json=body, headers=headers)
 
     return asyncio.run(with_client(case.app, work))
 
 
-def book(case: Case, quantity: int = 1, resource_id: int = 1) -> httpx.Response:
-    return post(case, "/bookings", case.body(quantity, resource_id))
+def post(case: Case, path: str, body: Any = None, key: str | None = None) -> httpx.Response:
+    """A write with its own fresh key, unless the test supplies one."""
+    return send(case, path, body, key_header(key))
 
 
-def cancel(case: Case, booking_id: str) -> httpx.Response:
-    return post(case, f"/bookings/{booking_id}/cancel")
+def book(case: Case, quantity: int = 1, resource_id: int = 1, key: str | None = None) -> httpx.Response:
+    return post(case, "/bookings", case.body(quantity, resource_id), key)
+
+
+def cancel(case: Case, booking_id: str, key: str | None = None) -> httpx.Response:
+    return post(case, f"/bookings/{booking_id}/cancel", key=key)
 
 
 def reset(database_url: str, case: Case, stock: int, price: int | None = None) -> None:
@@ -160,12 +177,15 @@ def state(database_url: str, case: Case) -> tuple[int, int, int]:
 def events_for(database_url: str, booking_id: str) -> list[dict[str, Any]]:
     rows = fetch_params(
         database_url,
-        "SELECT event_type, CAST(state_delta AS text), CAST(action AS text), CAST(principal AS text), "
-        "CAST(correlation AS text) FROM audit.events WHERE action -> 'resource' ->> 'id' = :id ORDER BY seq",
+        "SELECT event_type, CAST(id AS text), CAST(state_delta AS text), CAST(action AS text), "
+        "CAST(principal AS text), CAST(correlation AS text) FROM audit.events "
+        "WHERE action -> 'resource' ->> 'id' = :id ORDER BY seq",
         {"id": booking_id},
     )
     names = ("state_delta", "action", "principal", "correlation")
-    return [{"event_type": row[0], **{n: json.loads(v) for n, v in zip(names, row[1:])}} for row in rows]
+    return [
+        {"event_type": row[0], "event_id": row[1], **{n: json.loads(v) for n, v in zip(names, row[2:])}} for row in rows
+    ]
 
 
 @contextmanager
@@ -190,7 +210,9 @@ def failing_trigger(database_url: str, table: str, *, at_commit: bool = False):
         execute_params(database_url, [f"DROP TRIGGER trg_test_fail ON {table}"], commit=True)
 
 
-async def holding_lock(database_url: str, lock_sql: str, app: FastAPI, path: str, body: Any, release_after: float):
+async def holding_lock(
+    database_url: str, lock_sql: str, app: FastAPI, path: str, body: Any, release_after: float, key: str | None = None
+):
     """Send a request while another connection holds a row lock. Returns (finished while locked, response)."""
 
     async def work(client):
@@ -198,7 +220,7 @@ async def holding_lock(database_url: str, lock_sql: str, app: FastAPI, path: str
         try:
             async with holder.connect() as connection:
                 await connection.execute(text(lock_sql))
-                request = asyncio.create_task(client.post(path, json=body))
+                request = asyncio.create_task(client.post(path, json=body, headers=key_header(key)))
                 await asyncio.sleep(release_after)
                 finished_while_locked = request.done()
                 await connection.rollback()
@@ -232,6 +254,7 @@ def test_writes_are_disabled_by_default_without_touching_the_database(case, monk
         monkeypatch.setenv("BOOKINGS_ENABLED", setting)
     monkeypatch.setattr(case.app.state, "engine", Untouchable(), raising=False)
     client = TestClient(case.app)  # not used as a context manager, so no lifespan and no engine
+    # The flag is checked first: no key is needed to be told that bookings are off.
     for path, body in (("/bookings", case.body()), (f"/bookings/bkg_{'a' * 32}/cancel", None)):
         response = client.post(path, json=body)
         assert (response.status_code, response.json()) == (503, {"detail": "bookings_disabled"})
@@ -240,7 +263,7 @@ def test_writes_are_disabled_by_default_without_touching_the_database(case, monk
 def test_cancel_declares_no_request_body(case):
     operation = case.app.openapi()["paths"]["/bookings/{booking_id}/cancel"]["post"]
     assert "requestBody" not in operation
-    assert [parameter["name"] for parameter in operation["parameters"]] == ["booking_id"]
+    assert [parameter["name"] for parameter in operation["parameters"]] == ["booking_id", "Idempotency-Key"]
 
 
 @pytest.mark.db
@@ -455,12 +478,15 @@ def two_instances(case, database):
             process.wait(timeout=10)
 
 
-def in_parallel(urls: list[str], path: str, body: Any, count: int) -> list[int]:
-    def send(index: int) -> int:
-        return requests.post(f"{urls[index % len(urls)]}{path}", json=body, timeout=60).status_code
+def in_parallel(urls: list[str], path: str, body: Any, count: int, key: str | None = None) -> list[requests.Response]:
+    """Send ``count`` requests at once, spread over the instances. Without ``key``, each gets its own."""
+
+    def call(index: int) -> requests.Response:
+        url = f"{urls[index % len(urls)]}{path}"
+        return requests.post(url, json=body, headers=key_header(key), timeout=60)
 
     with ThreadPoolExecutor(max_workers=count) as pool:
-        return list(pool.map(send, range(count)))
+        return list(pool.map(call, range(count)))
 
 
 @pytest.mark.db
@@ -469,7 +495,7 @@ def in_parallel(urls: list[str], path: str, body: Any, count: int) -> list[int]:
 def test_parallel_requests_never_oversell(case, database, two_instances, stock):
     reset(database, case, stock)
     _, bookings_before, events_before = state(database, case)
-    statuses = in_parallel(two_instances, "/bookings", case.body(), 20)
+    statuses = [r.status_code for r in in_parallel(two_instances, "/bookings", case.body(), 20)]
     assert sorted(statuses) == [201] * stock + [409] * (20 - stock)
     assert state(database, case) == (0, bookings_before + stock, events_before + stock)
 
@@ -478,8 +504,9 @@ def test_parallel_requests_never_oversell(case, database, two_instances, stock):
 @pytest.mark.integration
 def test_parallel_cancels_release_inventory_once(case, database, two_instances):
     reset(database, case, 5)
-    booking_id = requests.post(f"{two_instances[0]}/bookings", json=case.body(2), timeout=30).json()["id"]
-    statuses = in_parallel(two_instances, f"/bookings/{booking_id}/cancel", None, 8)
+    url = f"{two_instances[0]}/bookings"
+    booking_id = requests.post(url, json=case.body(2), headers=key_header(), timeout=30).json()["id"]
+    statuses = [r.status_code for r in in_parallel(two_instances, f"/bookings/{booking_id}/cancel", None, 8)]
     assert sorted(statuses) == [200] + [409] * 7
     assert state(database, case)[0] == 5
     assert [e["event_type"] for e in events_for(database, booking_id)] == ["booking.created", "booking.cancelled"]
@@ -496,21 +523,23 @@ def test_the_migrations_grant_the_runtime_role_without_default_privileges(postgr
     ensure_database(url, recreate=True)
     for name in ("flight", "hotel"):
         run_alembic(f"{name}_api", url, "upgrade", "head")
-        granted = fetch_all(
-            url,
-            "SELECT "
-            + ", ".join(
-                f"has_table_privilege('{RUNTIME_ROLE}', '{name}.bookings', '{privilege}')"
-                for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE")
-            ),
-        )[0]
-        assert granted == (True, True, True, False)
+        for table in ("bookings", "idempotency_keys"):
+            granted = fetch_all(
+                url,
+                "SELECT "
+                + ", ".join(
+                    f"has_table_privilege('{RUNTIME_ROLE}', '{name}.{table}', '{privilege}')"
+                    for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE")
+                ),
+            )[0]
+            assert granted == (True, True, True, False)
 
 
 @pytest.mark.db
-def test_the_runtime_role_cannot_delete_bookings_even_with_default_privileges(case, service):
+@pytest.mark.parametrize("name", ["bookings", "idempotency_keys"])
+def test_the_runtime_role_cannot_delete_bookings_even_with_default_privileges(case, service, name):
     # This database ran the role scripts before migrating, so the default privileges offered DELETE.
-    table = f"{case.domain}.bookings"
+    table = f"{case.domain}.{name}"
     privileges = "SELECT " + ", ".join(
         f"has_table_privilege('{RUNTIME_ROLE}', '{table}', '{privilege}')"
         for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE")
@@ -546,3 +575,257 @@ def test_a_chain_holding_both_delta_shapes_verifies(case, service):
         service, "SELECT DISTINCT jsonb_typeof(state_delta) FROM audit.events WHERE stream = 'booking' ORDER BY 1"
     )
     assert shapes == [("array",), ("object",)]
+
+
+# ---------------------------------------------------------------------------
+# Idempotency (TASK-2.4)
+# ---------------------------------------------------------------------------
+def claims(database_url: str, case: Case, operation: str, key: str) -> int:
+    return fetch_params(
+        database_url,
+        f"SELECT count(*) FROM {case.domain}.idempotency_keys WHERE key_hash = :hash",
+        {"hash": hash_key(operation, key)},
+    )[0][0]
+
+
+def bare_claim_sql(case: Case, operation: str, key: str) -> str:
+    return (
+        f"INSERT INTO {case.domain}.idempotency_keys (principal_scope, operation, key_hash, request_fingerprint) "
+        f"VALUES ('anonymous', '{operation}', '{hash_key(operation, key)}', 'held-by-a-test')"
+    )
+
+
+def assert_replay_of(original: dict[str, Any], replay: dict[str, Any]) -> None:
+    assert replay["event_type"] == "booking.replayed"
+    assert replay["correlation"]["parent_event_id"] == original["event_id"]
+    assert replay["correlation"]["idempotency_key_hash"] == original["correlation"]["idempotency_key_hash"]
+    assert len(replay["state_delta"]) == 2
+    for delta in replay["state_delta"]:
+        assert delta["changed"] == []
+        assert delta["before"] == delta["after"]
+        assert delta["before_hash"] == delta["after_hash"]
+
+
+@pytest.mark.db
+def test_a_retry_replays_the_stored_response_without_touching_inventory(case, service):
+    reset(service, case, 5)
+    create_key, cancel_key = new_key(), new_key()
+    _, bookings_before, _ = state(service, case)
+
+    first, second = book(case, 2, key=create_key), book(case, 2, key=create_key)
+    assert (first.status_code, second.status_code) == (201, 201)
+    assert second.json() == first.json()
+    assert "idempotent-replayed" not in first.headers
+    assert second.headers["idempotent-replayed"] == "true"
+    assert state(service, case)[:2] == (3, bookings_before + 1)
+
+    booking_id = first.json()["id"]
+    cancelled, again = cancel(case, booking_id, cancel_key), cancel(case, booking_id, cancel_key)
+    assert (cancelled.status_code, again.status_code) == (200, 200)
+    assert again.json() == cancelled.json()
+    assert again.headers["idempotent-replayed"] == "true"
+    assert state(service, case)[0] == 5
+
+    created, replayed, cancel_event, cancel_replay = events_for(service, booking_id)
+    assert created["correlation"]["idempotency_key_hash"] == hash_key(CREATE_OPERATION, create_key)
+    assert cancel_event["correlation"]["idempotency_key_hash"] == hash_key(CANCEL_OPERATION, cancel_key)
+    assert_replay_of(created, replayed)
+    assert_replay_of(cancel_event, cancel_replay)
+
+
+@pytest.mark.db
+def test_replaying_a_create_after_cancellation_returns_the_original_response(case, service):
+    reset(service, case, 5)
+    key = new_key()
+    original = book(case, key=key).json()
+    assert cancel(case, original["id"]).status_code == 200
+
+    replay = book(case, key=key)
+    assert (replay.status_code, replay.json()) == (201, original)
+    assert replay.json()["status"] == "confirmed"
+    assert state(service, case)[0] == 5
+    # The audit trail records the state as it is now.
+    last = events_for(service, original["id"])[-1]
+    assert last["event_type"] == "booking.replayed"
+    assert last["state_delta"][0]["after"]["status"] == "cancelled"
+
+
+@pytest.mark.db
+def test_a_key_reused_for_a_different_request_is_422(case, service):
+    reset(service, case, 5)
+    create_key, cancel_key = new_key(), new_key()
+    first = book(case, 1, key=create_key).json()
+    second = book(case, 1).json()
+    before = state(service, case)
+
+    response = book(case, 2, key=create_key)
+    assert (response.status_code, response.json()) == (422, {"detail": "idempotency_key_reused"})
+    assert state(service, case) == before
+
+    assert cancel(case, first["id"], cancel_key).status_code == 200
+    before = state(service, case)
+    response = cancel(case, second["id"], cancel_key)
+    assert (response.status_code, response.json()) == (422, {"detail": "idempotency_key_reused"})
+    assert state(service, case) == before
+    # Keys are scoped by operation, so the create key is still free for a cancellation.
+    assert cancel(case, second["id"], create_key).status_code == 200
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"Idempotency-Key": "x" * 15},
+        {"Idempotency-Key": "x" * 129},
+        {"Idempotency-Key": "spaces are not allowed here"},
+        [("Idempotency-Key", "a" * 32), ("Idempotency-Key", "b" * 32)],
+    ],
+    ids=["missing", "short", "long", "unsafe", "repeated"],
+)
+def test_a_missing_or_malformed_key_is_400_and_is_not_echoed(case, service, headers):
+    before = state(service, case)
+    for path, body in (("/bookings", case.body()), (f"/bookings/bkg_{'a' * 32}/cancel", None)):
+        response = send(case, path, body, headers)
+        assert (response.status_code, response.json()) == (400, {"detail": "invalid_idempotency_key"})
+    assert state(service, case) == before
+
+
+@pytest.mark.db
+def test_a_failed_first_request_does_not_consume_the_key(case, service):
+    reset(service, case, 5)
+    key = new_key()
+    with failing_trigger(service, "audit.events"):
+        assert book(case, key=key).status_code == 503
+    assert claims(service, case, CREATE_OPERATION, key) == 0
+    retry = book(case, key=key)
+    assert retry.status_code == 201 and "idempotent-replayed" not in retry.headers
+
+    sold_out_key = new_key()
+    reset(service, case, 0)
+    assert book(case, key=sold_out_key).status_code == 409
+    reset(service, case, 5)
+    assert book(case, key=sold_out_key).status_code == 201
+
+
+@pytest.mark.db
+def test_a_duplicate_waits_and_proceeds_when_the_first_request_rolls_back(case, service):
+    reset(service, case, 5)
+    key = new_key()
+    lock_sql = bare_claim_sql(case, CREATE_OPERATION, key)
+    finished_while_locked, response = asyncio.run(
+        holding_lock(service, lock_sql, case.app, "/bookings", case.body(), release_after=1.0, key=key)
+    )
+    assert not finished_while_locked
+    assert response.status_code == 201 and "idempotent-replayed" not in response.headers
+
+
+@pytest.mark.db
+def test_a_claim_lock_timeout_is_409_with_retry_after(case, service, monkeypatch):
+    monkeypatch.setenv("BOOKING_LOCK_TIMEOUT_MS", "300")
+    reset(service, case, 5)
+    key = new_key()
+    before = state(service, case)
+    lock_sql = bare_claim_sql(case, CREATE_OPERATION, key)
+    finished_while_locked, response = asyncio.run(
+        holding_lock(service, lock_sql, case.app, "/bookings", case.body(), release_after=2.0, key=key)
+    )
+    assert finished_while_locked
+    assert (response.status_code, response.json()) == (409, {"detail": "idempotency_request_in_progress"})
+    assert response.headers["retry-after"] == "1"
+    assert state(service, case) == before
+
+
+@pytest.mark.db
+def test_a_replay_that_cannot_lock_the_inventory_is_503(case, service, monkeypatch):
+    reset(service, case, 5)
+    key = new_key()
+    assert book(case, key=key).status_code == 201
+    monkeypatch.setenv("BOOKING_LOCK_TIMEOUT_MS", "300")
+    finished_while_locked, response = asyncio.run(
+        holding_lock(service, inventory_lock(case), case.app, "/bookings", case.body(), release_after=2.0, key=key)
+    )
+    assert finished_while_locked
+    assert (response.status_code, response.json()) == (503, {"detail": "temporarily_unavailable"})
+
+
+@pytest.mark.db
+def test_a_replay_fails_closed_when_its_audit_write_fails(case, service):
+    reset(service, case, 5)
+    key = new_key()
+    original = book(case, key=key).json()
+    before = state(service, case)
+    with failing_trigger(service, "audit.events"):
+        response = book(case, key=key)
+        assert (response.status_code, response.json()) == (503, {"detail": "audit_unavailable"})
+    assert state(service, case) == before
+    assert book(case, key=key).json() == original
+
+
+@pytest.mark.db
+def test_an_incomplete_claim_can_never_commit(case, service):
+    key = new_key()
+    with pytest.raises(IntegrityError, match="incomplete idempotency claim"):
+        execute_params(service, [bare_claim_sql(case, CREATE_OPERATION, key)], role=RUNTIME_ROLE, commit=True)
+    assert claims(service, case, CREATE_OPERATION, key) == 0
+    # The conflict arbiter must not be deferrable.
+    assert fetch_all(
+        service,
+        "SELECT condeferrable FROM pg_constraint "
+        f"WHERE conrelid = '{case.domain}.idempotency_keys'::regclass AND contype = 'p'",
+    ) == [(False,)]
+
+
+@pytest.mark.db
+@pytest.mark.integration
+def test_concurrent_duplicates_execute_once(case, database, two_instances):
+    reset(database, case, 5)
+    _, bookings_before, events_before = state(database, case)
+
+    created = in_parallel(two_instances, "/bookings", case.body(), 10, key=new_key())
+    assert [r.status_code for r in created] == [201] * 10
+    assert len({r.json()["id"] for r in created}) == 1
+    assert sum(r.headers.get("idempotent-replayed") == "true" for r in created) == 9
+    assert state(database, case) == (4, bookings_before + 1, events_before + 10)
+
+    booking_id = created[0].json()["id"]
+    cancelled = in_parallel(two_instances, f"/bookings/{booking_id}/cancel", None, 8, key=new_key())
+    assert [r.status_code for r in cancelled] == [200] * 8
+    assert state(database, case)[0] == 5
+    types = [event["event_type"] for event in events_for(database, booking_id)]
+    assert types.count("booking.created") == types.count("booking.cancelled") == 1
+    assert types.count("booking.replayed") == 16
+
+
+@pytest.mark.db
+def test_the_raw_key_is_never_stored_logged_or_returned(case, service, caplog):
+    caplog.set_level(logging.DEBUG)
+    sentinel = f"SENTINEL-{uuid.uuid4().hex}"
+    reset(service, case, 5)
+
+    responses = [book(case, key=sentinel), book(case, key=sentinel), book(case, 2, key=sentinel)]
+    booking_id = responses[0].json()["id"]
+    responses += [cancel(case, booking_id, sentinel), cancel(case, booking_id, sentinel)]
+    with failing_trigger(service, "audit.events"):
+        responses.append(book(case, key=sentinel))
+    responses.append(send(case, "/bookings", case.body(), {"Idempotency-Key": f"{sentinel} unsafe"}))
+    with failing_trigger(service, f"{case.domain}.bookings", at_commit=True):
+        responses.append(book(case, key=f"{sentinel}-commit"))
+    assert [r.status_code for r in responses] == [201, 201, 422, 200, 200, 503, 400, 500]
+
+    for response in responses:
+        assert sentinel not in response.text
+        assert sentinel not in str(response.headers)
+    assert "idempotent_replay" in caplog.text  # logging is on, so the next assertion means something
+    assert hash_key(CREATE_OPERATION, sentinel) in caplog.text
+    assert sentinel not in caplog.text
+
+    tables = fetch_all(
+        service,
+        "SELECT table_schema || '.' || table_name FROM information_schema.tables "
+        "WHERE table_schema IN ('audit', 'flight', 'hotel', 'identity') AND table_type = 'BASE TABLE'",
+    )
+    assert ("audit.events",) in tables and (f"{case.domain}.idempotency_keys",) in tables
+    for (table,) in tables:
+        rows = fetch_all(service, f"SELECT CAST(t AS text) FROM {table} AS t")
+        assert sentinel not in str(rows), f"the raw key was stored in {table}"

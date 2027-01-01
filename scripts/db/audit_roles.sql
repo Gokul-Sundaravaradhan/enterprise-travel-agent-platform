@@ -70,12 +70,15 @@ BEGIN
 END
 $grants$;
 
--- Bookings are cancelled, never deleted. The grants above include DELETE, so take it back on every run.
+-- Bookings are cancelled and idempotency keys are remembered: neither is ever deleted. The grants above include
+-- DELETE, so take it back on every run.
 DO $bookings$
 DECLARE
   table_name text;
 BEGIN
-  FOREACH table_name IN ARRAY ARRAY['flight.bookings', 'hotel.bookings'] LOOP
+  FOREACH table_name IN ARRAY ARRAY[
+    'flight.bookings', 'hotel.bookings', 'flight.idempotency_keys', 'hotel.idempotency_keys'
+  ] LOOP
     IF to_regclass(table_name) IS NOT NULL THEN
       EXECUTE format('REVOKE DELETE ON %s FROM travel_app_rt', table_name);
     END IF;

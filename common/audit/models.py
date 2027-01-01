@@ -225,7 +225,8 @@ class Result(_Strict):
 class StateDelta(_Strict):
     table: TableName
     row_id: Identifier
-    changed: Annotated[list[SafeKey], Field(min_length=1, max_length=16)]
+    # Empty only for booking.replayed, which records unchanged state (enforced on the event).
+    changed: Annotated[list[SafeKey], Field(max_length=16)]
     before: dict[SafeKey, Scalar]
     after: dict[SafeKey, Scalar]
     before_hash: Optional[Hex64] = None
@@ -276,6 +277,7 @@ class EventType(StrEnum):
     BOOKING_CREATED = "booking.created"
     BOOKING_MODIFIED = "booking.modified"
     BOOKING_CANCELLED = "booking.cancelled"
+    BOOKING_REPLAYED = "booking.replayed"
     MEMORY_WRITTEN = "memory.written"
     MEMORY_DELETED = "memory.deleted"
     CONFIG_KILL_SWITCH_CHANGED = "config.kill_switch.changed"
@@ -303,6 +305,7 @@ EVENT_STREAMS: dict[EventType, str] = {
     EventType.BOOKING_CREATED: STREAM_BOOKING,
     EventType.BOOKING_MODIFIED: STREAM_BOOKING,
     EventType.BOOKING_CANCELLED: STREAM_BOOKING,
+    EventType.BOOKING_REPLAYED: STREAM_BOOKING,
     EventType.MEMORY_WRITTEN: STREAM_AUTHORITY,
     EventType.MEMORY_DELETED: STREAM_AUTHORITY,
     EventType.CONFIG_KILL_SWITCH_CHANGED: STREAM_CONFIG,
@@ -326,6 +329,7 @@ REQUIRED_SECTIONS: dict[EventType, tuple] = {
     EventType.BOOKING_CREATED: ("action", "state_delta"),
     EventType.BOOKING_MODIFIED: ("action", "state_delta"),
     EventType.BOOKING_CANCELLED: ("action", "state_delta"),
+    EventType.BOOKING_REPLAYED: ("action", "state_delta"),
     EventType.MEMORY_WRITTEN: ("action",),
     EventType.MEMORY_DELETED: ("action",),
     EventType.CONFIG_KILL_SWITCH_CHANGED: ("action",),
@@ -455,6 +459,21 @@ class AuditEvent(_Strict):
             actually_changed = sorted(name for name in fields if delta.before.get(name) != delta.after.get(name))
             if sorted(delta.changed) != actually_changed:
                 raise ValueError("changed must list exactly the fields whose before and after values differ")
+        return self
+
+    @model_validator(mode="after")
+    def _only_a_replay_records_unchanged_state(self) -> "AuditEvent":
+        if self.state_delta is None:
+            return self
+        deltas = self.state_delta if isinstance(self.state_delta, list) else [self.state_delta]
+        if self.event_type != EventType.BOOKING_REPLAYED:
+            if any(not delta.changed for delta in deltas):
+                raise ValueError("changed must not be empty")
+            return self
+        if not isinstance(self.state_delta, list) or any(delta.changed for delta in deltas):
+            raise ValueError("a replay records an unchanged booking and inventory pair")
+        if self.correlation.parent_event_id is None:
+            raise ValueError("a replay needs the parent_event_id of the original event")
         return self
 
     @model_validator(mode="after")

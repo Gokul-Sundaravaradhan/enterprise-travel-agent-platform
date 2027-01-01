@@ -165,7 +165,7 @@ The APIs read `DATABASE_URL` and default to this Compose database (`postgresql:/
 
 ### Bookings (local only)
 
-`POST /bookings` and `POST /bookings/{booking_id}/cancel` exist on both APIs and return `503` unless `BOOKINGS_ENABLED=true`. Keep them off in any deployment until SP03 adds authentication. Every booking writes an audit event in the same transaction, so the database also needs the audit roles and schema. Compose does this for you. When running uvicorn yourself, run this once, then set the variables in each API terminal:
+`POST /bookings` and `POST /bookings/{booking_id}/cancel` exist on both APIs and return `503` unless `BOOKINGS_ENABLED=true`. Both require an `Idempotency-Key` header (16 to 128 characters, a random UUID is ideal): reuse it only to retry the same request, and the original response comes back with `Idempotent-Replayed: true`. Keep bookings off in any deployment until SP03 adds authentication. Every booking writes an audit event in the same transaction, so the database also needs the audit roles and schema. Compose does this for you. When running uvicorn yourself, run this once, then set the variables in each API terminal:
 
 ```powershell
 Get-Content scripts/db/audit_roles.sql -Raw | docker compose exec -T postgres psql -U travel -d travel_agent -v ON_ERROR_STOP=1

@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from common.booking.api import build_booking_router
 from common.booking.service import MAX_QUANTITY, BookingSpec
 from common.db import MAX_BIGINT
-from flight_api.database import bookings, flights
+from flight_api.database import bookings, flights, idempotency_keys
 
 
 class FlightBookingRequest(BaseModel):
@@ -22,6 +22,7 @@ SPEC = BookingSpec(
     quantity_field="seats",
     inventory=flights,
     bookings=bookings,
+    keys=idempotency_keys,
     available_column="seats_available",
     price_column="price",
     not_found="Flight not found",
