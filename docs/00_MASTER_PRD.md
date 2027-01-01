@@ -110,8 +110,9 @@ Each MCP server is a **bounded domain** with its own tools, its own failure mode
  +-----------------------------------------------------------------------+
  |                         BACKING STORES                                |
  |  Neon Postgres + pgvector : inventory, bookings, policy chunks,       |
- |                             roles, approvals, graph checkpoints       |
- |  Upstash Redis            : rate limits, idempotency keys, caches     |
+ |                             roles, approvals, graph checkpoints,      |
+ |                             idempotency keys (hashed)                 |
+ |  Upstash Redis            : rate limits, caches                       |
  |  Email Worker             : booking confirmation / cancellation mail  |
  |  Code Sandbox (E2B/Docker): isolated per-diem / GST / chart execution |
  +-----------------------------------+-----------------------------------+

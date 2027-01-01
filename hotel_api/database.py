@@ -9,6 +9,7 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     Date,
+    DateTime,
     Float,
     ForeignKey,
     Identity,
@@ -18,9 +19,12 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    Uuid,
     func,
     select,
+    text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.sql import Select
 
 # Every table of this service lives in its own Postgres schema, qualified explicitly in code (the connection's
@@ -67,6 +71,55 @@ hotel_offers = Table(
     CheckConstraint("price_per_night >= 0", name="ck_hotel_offers_price_non_negative"),
     CheckConstraint("rooms_available >= 0", name="ck_hotel_offers_rooms_non_negative"),
     Index("ix_hotel_offers_hotel_checkin", "hotel_id", "check_in_date"),
+)
+
+
+bookings = Table(
+    "bookings",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column(
+        "offer_id",
+        BigInteger,
+        ForeignKey("hotel.hotel_offers.id", name="fk_bookings_offer_id", ondelete="RESTRICT"),
+        nullable=False,
+    ),
+    Column("quantity", Integer, nullable=False),
+    Column("unit_price", Integer, nullable=False),
+    Column("total_price", Integer, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("user_id", Uuid, nullable=True),
+    Column("tenant_id", Uuid, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
+    Column("cancelled_at", DateTime(timezone=True), nullable=True),
+    CheckConstraint("quantity > 0", name="ck_bookings_quantity_positive"),
+    CheckConstraint("unit_price >= 0 AND total_price >= 0", name="ck_bookings_prices_non_negative"),
+    CheckConstraint("status IN ('confirmed', 'cancelled')", name="ck_bookings_status"),
+    CheckConstraint("(status = 'cancelled') = (cancelled_at IS NOT NULL)", name="ck_bookings_cancelled_at"),
+    CheckConstraint("(user_id IS NULL) = (tenant_id IS NULL)", name="ck_bookings_owner"),
+    Index("ix_bookings_offer_id", "offer_id"),
+)
+
+
+# Keys are stored only as SHA-256 hashes. booking_id and the response columns are NULL only while the request's own
+# transaction is open (migration 0003 enforces that at commit).
+idempotency_keys = Table(
+    "idempotency_keys",
+    metadata,
+    Column("principal_scope", Text, primary_key=True),
+    Column("operation", Text, primary_key=True),
+    Column("key_hash", Text, primary_key=True),
+    Column("request_fingerprint", Text, nullable=False),
+    Column(
+        "booking_id",
+        Uuid,
+        ForeignKey("hotel.bookings.id", name="fk_idempotency_keys_booking_id", ondelete="RESTRICT"),
+        nullable=True,
+    ),
+    Column("response_status", Integer, nullable=True),
+    Column("response_body", JSONB, nullable=True),
+    Column("original_audit_event_id", Uuid, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
 )
 
 
