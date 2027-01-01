@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from common.booking.api import build_booking_router
 from common.booking.service import MAX_QUANTITY, BookingSpec
 from common.db import MAX_BIGINT
-from hotel_api.database import bookings, hotel_offers
+from hotel_api.database import bookings, hotel_offers, idempotency_keys
 
 
 class HotelBookingRequest(BaseModel):
@@ -23,6 +23,7 @@ SPEC = BookingSpec(
     quantity_field="rooms",
     inventory=hotel_offers,
     bookings=bookings,
+    keys=idempotency_keys,
     available_column="rooms_available",
     price_column="price_per_night",
     not_found="Hotel not found",

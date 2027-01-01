@@ -11,12 +11,12 @@ pytestmark = pytest.mark.db
 
 # service folder -> (Postgres schema, tables it owns)
 SERVICES = {
-    "flight_api": ("flight", {"airlines", "airports", "flights", "bookings"}),
-    "hotel_api": ("hotel", {"hotels", "hotel_offers", "bookings"}),
+    "flight_api": ("flight", {"airlines", "airports", "flights", "bookings", "idempotency_keys"}),
+    "hotel_api": ("hotel", {"hotels", "hotel_offers", "bookings", "idempotency_keys"}),
     "identity_api": ("identity", {"tenants", "role_tiers", "users"}),
 }
 
-HEADS = {"flight_api": "0002", "hotel_api": "0002", "identity_api": "0001"}
+HEADS = {"flight_api": "0003", "hotel_api": "0003", "identity_api": "0001"}
 
 
 def tables_in(database_url: str, schema: str) -> set[str]:
@@ -50,7 +50,7 @@ def test_services_do_not_create_tables_in_each_others_schemas(migrations_databas
     for service in SERVICES:
         run_alembic(service, migrations_database_url, "upgrade", "head")
 
-    # Two services may own a table of the same name (bookings), each in its own schema.
+    # Two services may own a table of the same name (bookings, idempotency_keys), each in its own schema.
     for owner, (_owner_schema, owner_tables) in SERVICES.items():
         for other, (other_schema, other_tables) in SERVICES.items():
             if owner != other:

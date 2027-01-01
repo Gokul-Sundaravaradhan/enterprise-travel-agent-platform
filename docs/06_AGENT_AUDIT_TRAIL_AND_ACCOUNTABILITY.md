@@ -105,16 +105,16 @@ Every event has the same envelope and four sections. Fields not applicable to an
 
 ### 6.2 Event types
 
-| Group            | Events                                                                                                                                        |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent run        | `agent.run.started`, `agent.run.ended`, `agent.plan.validated`, `agent.plan.rejected`                                                         |
-| Tool use         | `tool_call` (decision and outcome in one record; state-changing calls also write `tool_call.requested` first)                                 |
-| Authorization    | `authz.denied`, `guardrail.blocked` (injection screen, scope violation, kill switch, budget stop)                                             |
-| Human approval   | `hitl.requested`, `hitl.granted`, `hitl.denied`, `hitl.expired`                                                                               |
-| Business actions | `booking.created`, `booking.modified`, `booking.cancelled` (written by the service **inside the business transaction**, with the state delta) |
-| Memory           | `memory.written`, `memory.deleted` (keys and versions only; values stay in `memory.events` and the memory store)                              |
-| Configuration    | `config.kill_switch.changed`, `config.tool_policy.changed`                                                                                    |
-| Audit itself     | `audit.checkpoint.signed`, `audit.verified`, `audit.exported`, `audit.access` (who read the audit and what they asked)                        |
+| Group            | Events                                                                                                                                                                                                                                                    |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Agent run        | `agent.run.started`, `agent.run.ended`, `agent.plan.validated`, `agent.plan.rejected`                                                                                                                                                                     |
+| Tool use         | `tool_call` (decision and outcome in one record; state-changing calls also write `tool_call.requested` first)                                                                                                                                             |
+| Authorization    | `authz.denied`, `guardrail.blocked` (injection screen, scope violation, kill switch, budget stop)                                                                                                                                                         |
+| Human approval   | `hitl.requested`, `hitl.granted`, `hitl.denied`, `hitl.expired`                                                                                                                                                                                           |
+| Business actions | `booking.created`, `booking.modified`, `booking.cancelled` (written by the service **inside the business transaction**, with the state delta), `booking.replayed` (an idempotent retry: unchanged before and after state, pointing at the original event) |
+| Memory           | `memory.written`, `memory.deleted` (keys and versions only; values stay in `memory.events` and the memory store)                                                                                                                                          |
+| Configuration    | `config.kill_switch.changed`, `config.tool_policy.changed`                                                                                                                                                                                                |
+| Audit itself     | `audit.checkpoint.signed`, `audit.verified`, `audit.exported`, `audit.access` (who read the audit and what they asked)                                                                                                                                    |
 
 ### 6.3 An example (sanitized, abbreviated)
 
